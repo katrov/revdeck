@@ -1,4 +1,4 @@
-import { createSnippetReader, diffStats, type SnippetLine } from '../core/diff.js';
+import { countFileLines, createSnippetReader, diffStats, type SnippetLine } from '../core/diff.js';
 import { assessReviewRisk, type ReviewRisk } from '../core/risk.js';
 import type { DiffFile, Finding, Review, ReviewSummary, Thread } from '../core/types.js';
 
@@ -32,17 +32,13 @@ export interface ReviewView extends Omit<Review, 'diff' | 'threads' | 'findings'
 export const STALE_AFTER_MS = 90_000;
 
 export function fileSummaries(diff: DiffFile[]): ReviewFileSummary[] {
-    return diff.map((file) => {
-        let additions = 0;
-        let deletions = 0;
-        for (const hunk of file.hunks) {
-            for (const line of hunk.lines) {
-                if (line.kind === '+') additions++;
-                else if (line.kind === '-') deletions++;
-            }
-        }
-        return { path: file.path, oldPath: file.oldPath, status: file.status, binary: file.binary, additions, deletions };
-    });
+    return diff.map((file) => ({
+        path: file.path,
+        oldPath: file.oldPath,
+        status: file.status,
+        binary: file.binary,
+        ...countFileLines(file),
+    }));
 }
 
 export function toReviewView(review: Review, now = Date.now()): ReviewView {

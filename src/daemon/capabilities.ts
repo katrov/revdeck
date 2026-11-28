@@ -47,6 +47,7 @@ const AGENT_METHODS = new Set([
     'notes.delete',
     'messages.list',
     'messages.add',
+    'checks.list',
     'publish.preview',
 ]);
 

@@ -82,6 +82,9 @@ With `risk.mode: full` or no `risk`, use all steps below without shortcuts.
      outside the task; discrepancies from `focus` become findings only when confirmed by the diff.
    Evaluate legacy code by the Migration rule: a finding only on added and changed lines.
 6. Checks for the affected projects, in order:
+   - the context already contains the latest recorded run per check (`rules.runs`): a run on the current
+     commit is evidence, a run on an older commit is stale. Say which one you relied on; a stale run does
+     not prove the current diff was checked;
    - first see whether the diff changes `package.json`, the lock file, `.npmrc`, lint/test/build
      configs, or CI. Such changes execute the branch's code, so in someone else's MR run checks only
      after explicit confirmation from the human; always state the result in the final output;
@@ -90,7 +93,9 @@ With `risk.mode: full` or no `risk`, use all steps below without shortcuts.
      report the result they return as is;
    - if the branch is not checked out, state that checks were not performed and types were not
      verified.
-7. Discard what is not proven. Only a finding with a specific `file:line` and a scenario of how it
+7. Discard what is not proven. If a verifier subagent is available (`role=verifier`, see `SKILL.md`),
+   hand it the candidates and process the verdicts before writing. Only a finding with a specific
+   `file:line` and a scenario of how it
    manifests goes into the list. Mark doubts as a question, not a defect. Before writing, go through
    each finding again as the author's opponent:
    - open the file (or the text reconstructed from the diff) and make sure the line exists and

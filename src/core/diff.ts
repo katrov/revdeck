@@ -197,6 +197,24 @@ export function diffStats(files: DiffFile[]): { files: number; additions: number
     return { files: files.length, additions, deletions };
 }
 
+/** Один счётчик строк на файл: им пользуются и view, и партиция шардов. */
+export function countFileLines(file: DiffFile): { additions: number; deletions: number } {
+    let additions = 0;
+    let deletions = 0;
+    for (const hunk of file.hunks) {
+        for (const line of hunk.lines) {
+            if (line.kind === '+') additions++;
+            else if (line.kind === '-') deletions++;
+        }
+    }
+    return { additions, deletions };
+}
+
+/** Размеры файлов diff в форме, пригодной для партиции шардов. */
+export function diffFileSizes(files: DiffFile[]): { path: string; status: string; additions: number; deletions: number }[] {
+    return files.map((file) => ({ path: file.path, status: file.status, ...countFileLines(file) }));
+}
+
 export function changedPaths(files: DiffFile[]): string[] {
     return files.map((file) => file.path);
 }

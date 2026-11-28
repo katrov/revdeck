@@ -18,6 +18,7 @@ export const REVIEW_ROLE_IDS = [
     'build',
     'privacy',
     'general',
+    'verifier',
 ] as const;
 
 export type BuiltinReviewRoleId = (typeof REVIEW_ROLE_IDS)[number];
@@ -29,6 +30,8 @@ export interface ReviewRole {
     criteria: string[];
     title: { ru: string; en: string };
     focus: { ru: string; en: string };
+    /** Протокол роли, если он отличается от обычного поиска замечаний. */
+    instructions?: { ru: string; en: string };
 }
 
 export interface ResolvedReviewRole {
@@ -115,6 +118,18 @@ export const REVIEW_ROLES: Record<BuiltinReviewRoleId, ReviewRole> = {
         title: { ru: 'Приватность', en: 'Privacy' },
         focus: { ru: 'PII, хранение персональных данных, логи и утечки', en: 'PII, personal data storage, logs and leaks' },
     },
+    verifier: {
+        criteria: ['7', '12'],
+        title: { ru: 'Верификатор', en: 'Verifier' },
+        focus: {
+            ru: 'подтвердить или опровергнуть каждого кандидата по строке и правилу',
+            en: 'confirm or refute every candidate against the line and the rule',
+        },
+        instructions: {
+            ru: 'Ты не ищешь новые замечания. На вход тебе дают JSON кандидатов от лид-агента. Для каждого верни verdict: confirmed | refuted | needs-evidence, одну строку причины и цитату — строку из файла или раздел правила. refuted ставь, если строки нет, сценарий не воспроизводится, правило не применимо или уровень завышен. Новые замечания не добавляй; сомнение оформляй как needs-evidence.',
+            en: 'You do not search for new findings. The lead agent gives you a JSON array of candidates. For each one return a verdict: confirmed | refuted | needs-evidence, a one-line reason, and a citation — the file line or the rule section. Use refuted when the line does not exist, the scenario does not reproduce, the rule does not apply, or the level is inflated. Do not add new findings; record doubt as needs-evidence.',
+        },
+    },
     general: {
         criteria: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'],
         title: { ru: 'Общее ревью', en: 'General review' },
@@ -140,7 +155,7 @@ export function resolveReviewRole(
             title: role.title[language],
             description: role.focus[language],
             criteria: role.criteria,
-            instructions: '',
+            instructions: role.instructions?.[language] ?? '',
         };
     }
     const role = custom[id];

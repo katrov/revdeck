@@ -37,4 +37,22 @@ describe('review risk', () => {
         const deleted = [file('src/removed.ts', 0, 20, 'deleted')];
         expect(assessReviewRisk(deleted, stats(deleted)).level).toBe('high');
     });
+
+    it('treats agent rules, skills and review policy as high risk, not docs-only', () => {
+        for (const path of ['AGENTS.md', 'docs/AGENTS.md', 'skills/revdeck/ru/Review.md', '.agents/skills/revdeck/SKILL.md', '.claude/settings.json', '.revdeck.yml']) {
+            const files = [file(path, 4, 0)];
+            const risk = assessReviewRisk(files, stats(files));
+            expect(risk, path).toMatchObject({ level: 'high', mode: 'full' });
+            expect(risk.reasons.some((reason) => reason.endsWith(`:${path}`)), path).toBe(true);
+            expect(risk.reasons, path).not.toContain('docs-only');
+        }
+    });
+
+    it('keeps the fast pass for plain documentation', () => {
+        const files = [file('README.md', 3, 1), file('docs/guide.md', 20, 4)];
+        const risk = assessReviewRisk(files, stats(files));
+        expect(risk).toMatchObject({ level: 'low', mode: 'fast' });
+        expect(risk.reasons).toContain('docs-only');
+        expect(risk.reasons.some((reason) => reason.startsWith('policy:'))).toBe(false);
+    });
 });

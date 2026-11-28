@@ -30,6 +30,8 @@ capabilities.
 | Summary | `revdeck_set_summary` | `revdeck summary` (via `context`) |
 | Line comments | `revdeck_notes` | `revdeck notes <N> ...` |
 | Messages to the agent | `revdeck_messages` | `revdeck messages <N> [list\|ask\|reply]` |
+| Checks and last runs | `revdeck_checks` | `revdeck checks <N> --last` |
+| Review evidence (host-only) | — | `revdeck evidence <N> [--format md\|json] [--out <file>]` |
 | Publish plan | `revdeck_publish_preview` | `revdeck publish <N> --dry-run` |
 | Features | `revdeck_feature` | `revdeck feature list\|get\|context` |
 | Feature notes | `revdeck_feature_note` | `revdeck feature note ...` |
@@ -87,7 +89,16 @@ Act as the lead:
    and `shard` from the plan, and tell it to return a JSON findings array plus a short summary. A
    worker must **not** call `revdeck_draft_findings`, `revdeck_set_summary` or `revdeck_draft_reply`.
 3. If there is no subagent support, run the roles sequentially and keep their results separate.
-4. Deduplicate by `file:line:title` (prefer the higher level), then write the final summary and findings
+4. Shards are coverage, not a second opinion: a worker sees only its files (plus the names of the
+   others), must report cross-shard contracts to you as a separate item, and must not turn them into
+   findings. After collecting the JSON, run a cross-cut pass over the full file list and the changed
+   public contracts, and record the run axes in `coverage` (role, shard count, what the seam check
+   covered).
+5. Verification: before writing the final set, run one pass with `role=verifier` and give it the
+   candidates JSON. Every item gets `confirmed` / `refuted` / `needs-evidence` with a citation; drop
+   `refuted`, turn `needs-evidence` into a question, and note disagreements briefly in the summary.
+   Without subagents, run the same check yourself following the role protocol.
+6. Deduplicate by `file:line:title` (prefer the higher level), then write the final summary and findings
    **once** as the lead. The UI shows that single merged result.
 
 Several reviews can be opened in one call (`revdeck_open` accepts an array; CLI: `revdeck open 345 344

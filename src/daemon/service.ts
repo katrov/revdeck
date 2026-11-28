@@ -3,16 +3,18 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { redact } from '../core/redact.js';
+import { redact, redactClip } from '../core/redact.js';
 import { messageOf, MrReviewError } from '../core/errors.js';
 import { findRepoRoot, findConfigFile } from '../core/paths.js';
 import { loadConfig, readConfigFile, readConfigPrefix } from '../core/config.js';
 import { assertSafeDocument } from '../core/doc-policy.js';
-import { gitRemote } from '../core/git.js';
+import { gitRemote, headSha } from '../core/git.js';
 import { buildEffectiveRules, renderRules } from '../core/rules.js';
 import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, type ResolvedReviewRole } from '../core/review-roles.js';
-import { diffStats, changedPaths, findNewLine, linePosition, snippetAround } from '../core/diff.js';
+import { diffFileSizes, diffStats, changedPaths, findNewLine, linePosition, snippetAround } from '../core/diff.js';
 import { computeGroups } from '../core/groups.js';
+import { MAX_SHARDS, shardPaths } from '../core/shard.js';
+import { documentHash, type EvidenceDocument, type EvidencePayload } from '../core/evidence.js';
 import { codeownersFor, parseCodeowners } from '../core/codeowners.js';
 import { scanLines, type SecretFinding } from '../core/secrets.js';
 import { sanitizeBody, normalizeMediaLinks } from '../core/sanitize.js';
@@ -41,6 +43,7 @@ import type {
     PublishResult,
     PublishResultItem,
     CheckResult,
+    CheckRun,
     ReviewEvent,
     ReviewEventActor,
     Reaction,
@@ -1972,11 +1975,12 @@ export class ReviewService {
 
     // ---------------------------------------------------------------- rules & checks
 
-    async rules(id: string): Promise<{
+    async rules(id: string, shard?: { index: number; count: number }): Promise<{
         markdown: string;
         configPath: string | null;
         warnings: string[];
         checks: CommandCheck[];
+        runs: CheckRun[];
         language: Locale;
         maxBytes: number;
         agents: number;
@@ -1999,11 +2003,30 @@ export class ReviewService {
             configPath = loaded.path;
         }
         const language = resolveOutputLanguage(config.output?.language ?? 'auto', texts);
+        // Шард получает правила только по своим путям: бюджет уходит на его файлы,
+        // а не на документы чужих шардов.
+        let files = changedPaths(stored.snapshot.diff);
+        if (shard) {
+            const sizes = diffFileSizes(stored.snapshot.diff);
+            const maxShards = Math.max(1, Math.min(MAX_SHARDS, sizes.length));
+            if (!Number.isInteger(shard.index) || !Number.isInteger(shard.count) || shard.count < 1 || shard.index < 1 || shard.index > shard.count) {
+                throw new Error(tr('шард должен быть i/N, 1 ≤ i ≤ N', 'shard must be i/N with 1 <= i <= N'));
+            }
+            if (shard.count > maxShards) {
+                throw new Error(
+                    tr(
+                        `шардов слишком много: максимум ${maxShards} для этого diff`,
+                        `too many shards: at most ${maxShards} for this diff`,
+                    ),
+                );
+            }
+            files = [...shardPaths(sizes, shard.index, shard.count)];
+        }
         const effective = await buildEffectiveRules({
             root: stored.row.root,
             config,
             configPath,
-            files: changedPaths(stored.snapshot.diff),
+            files,
             language,
         });
         const maxBytes = config.rules.maxTotalBytes ?? 0;
@@ -2020,6 +2043,7 @@ export class ReviewService {
             maxBytes,
             agents,
             roles,
+            runs: this.store.latestCheckRuns(id),
         };
     }
 
@@ -2027,9 +2051,15 @@ export class ReviewService {
         this.assertWritable(id);
         const stored = this.store.getReview(id);
         if (!stored) throw new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`));
+        // Коммит измеряем в рабочей копии, а не берём из снимка ревью: команды
+        // выполняются в root, где может быть другая ветка или грязное дерево.
+        const commitSha = await headSha(stored.row.root);
         const { checks } = await this.rules(id);
         const matched = checks.filter((check) => check.matched && (!options.ids?.length || options.ids.includes(check.id)));
         const results: CheckResult[] = [];
+        // Артефакт — только реальный запуск с кодом выхода: skipped и сбой
+        // запуска (ENOENT, таймаут) доказательством не являются.
+        const artifacts: CheckRun[] = [];
         for (const check of matched) {
             if (!options.allowRun) {
                 results.push({
@@ -2039,9 +2069,11 @@ export class ReviewService {
                     status: 'skipped',
                     output: tr('запуск не подтверждён: используйте revdeck checks --run --yes', 'run not confirmed: use revdeck checks --run --yes'),
                     durationMs: 0,
+                    exitCode: null,
                 });
                 continue;
             }
+            const startedAt = this.now().toISOString();
             const started = Date.now();
             try {
                 const { stdout, stderr, code } = await this.runImpl(check.argv[0]!, check.argv.slice(1), {
@@ -2049,33 +2081,191 @@ export class ReviewService {
                     timeoutMs: stored.snapshot.config.checks?.find((item) => item.id === check.id)?.timeoutMs ?? 300_000,
                     maxBuffer: 16 * 1024 * 1024,
                 });
+                const output = redactClip(`${stdout}\n${stderr}`.trim());
                 results.push({
                     id: check.id,
                     name: check.name,
                     argv: check.argv,
                     status: code === 0 ? 'passed' : 'failed',
-                    output: redact(`${stdout}\n${stderr}`.trim()).slice(0, 20_000),
+                    output,
+                    durationMs: Date.now() - started,
+                    exitCode: code,
+                });
+                artifacts.push({
+                    reviewId: id,
+                    checkId: check.id,
+                    name: check.name,
+                    argv: check.argv,
+                    status: code === 0 ? 'passed' : 'failed',
+                    exitCode: code,
+                    output,
+                    commitSha,
+                    startedAt,
                     durationMs: Date.now() - started,
                 });
             } catch (error) {
+                // run() отклоняет промис и на ненулевом коде выхода (это проваленная
+                // проверка), и на сбое запуска (команда не выполнялась).
+                const details = error as {
+                    code?: unknown;
+                    rawCode?: unknown;
+                    spawnFailure?: unknown;
+                    stdout?: unknown;
+                    stderr?: unknown;
+                };
+                const spawnFailure = details.spawnFailure === true;
+                const rawCode = details.rawCode;
+                const exitCode: number | null = spawnFailure
+                    ? null
+                    : typeof details.code === 'number'
+                      ? details.code
+                      : typeof rawCode === 'number'
+                        ? rawCode
+                        : null;
+                const status = exitCode === null ? 'error' : 'failed';
+                const raw = spawnFailure
+                    ? messageOf(error)
+                    : `${typeof details.stdout === 'string' ? details.stdout : ''}\n${typeof details.stderr === 'string' ? details.stderr : ''}`;
+                const output = redactClip(raw.trim());
                 results.push({
                     id: check.id,
                     name: check.name,
                     argv: check.argv,
-                    status: 'error',
-                    output: redact(messageOf(error)).slice(0, 20_000),
+                    status,
+                    output,
                     durationMs: Date.now() - started,
+                    exitCode,
                 });
+                if (exitCode !== null) {
+                    artifacts.push({
+                        reviewId: id,
+                        checkId: check.id,
+                        name: check.name,
+                        argv: check.argv,
+                        status,
+                        exitCode,
+                        output,
+                        commitSha,
+                        startedAt,
+                        durationMs: Date.now() - started,
+                    });
+                }
             }
         }
+        if (artifacts.length) this.store.saveCheckRuns(id, artifacts);
         this.store.audit(id, 'checks.run', { count: results.length });
         this.event(id, 'human', 'checks.run', {
             count: results.length,
             passed: results.filter((item) => item.status === 'passed').length,
             failed: results.filter((item) => item.status === 'failed').length,
             errors: results.filter((item) => item.status === 'error').length,
+            commitSha: commitSha || undefined,
         });
         return results;
+    }
+
+    /** Последние запуски по каждой проверке: доказательство для контекста и UI. */
+    checkRuns(id: string): CheckRun[] {
+        const stored = this.store.getReview(id);
+        if (!stored) throw new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`));
+        return this.store.latestCheckRuns(id);
+    }
+
+    /**
+     * Переносимый паспорт ревью: правила с хэшами, фактически выполненные проверки,
+     * замечания с решениями человека и таймлайн. Всё берётся из снимка и событий,
+     * поэтому артефакт воспроизводим без доступа к платформе.
+     */
+    async evidence(id: string): Promise<EvidencePayload> {
+        const stored = this.store.getReview(id);
+        if (!stored) throw new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`));
+        const info = this.store.info(id) ?? fallbackInfo(stored.row);
+        const review = this.getReview(id);
+        const config = stored.snapshot.config;
+        const language = resolveOutputLanguage(config.output?.language ?? 'auto', [info.title ?? '', info.description ?? '']);
+        const effective = await buildEffectiveRules({
+            root: stored.row.root,
+            config,
+            configPath: stored.snapshot.configPath,
+            files: changedPaths(stored.snapshot.diff),
+            language,
+        });
+        const documents = new Map<string, EvidenceDocument>();
+        for (const scope of effective.scopes) {
+            for (const doc of scope.documents) {
+                // Один документ может быть выбран для разных путей с разными секциями:
+                // ключ по пути потерял бы вторую выдержку.
+                const key = `${doc.path}#${doc.sections.join(',')}`;
+                if (documents.has(key)) continue;
+                documents.set(key, {
+                    path: doc.path,
+                    sections: doc.sections,
+                    bytes: Buffer.byteLength(doc.excerpt, 'utf8'),
+                    hash: documentHash(doc.excerpt),
+                    truncated: doc.truncated,
+                });
+            }
+        }
+        const decisionOf = (finding: Finding): Decision | null => review.decisions[finding.id]?.decision ?? finding.decision;
+        const accepted = review.findings.filter((finding) => decisionOf(finding) === 'accept').length;
+        const rejected = review.findings.filter((finding) => decisionOf(finding) === 'reject').length;
+        const discussed = review.findings.filter((finding) => decisionOf(finding) === 'discuss').length;
+        return {
+            version: 1,
+            generatedAt: this.now().toISOString(),
+            review: {
+                id,
+                platform: info.ref.platform,
+                host: info.ref.host,
+                project: info.ref.project,
+                number: info.ref.number,
+                title: info.title,
+                author: info.author,
+                state: info.state,
+                webUrl: info.webUrl,
+                sourceBranch: info.sourceBranch,
+                targetBranch: info.targetBranch,
+                baseSha: info.commit.base,
+                headSha: info.commit.head,
+                mergeState: info.merge?.state ?? '',
+                syncedAt: review.syncedAt,
+            },
+            summary: review.summary,
+            rules: { configPath: effective.configPath, documents: [...documents.values()], warnings: effective.warnings },
+            checks: { planned: effective.checks, runs: this.store.latestCheckRuns(id) },
+            findings: review.findings.map((finding) => ({
+                id: finding.id,
+                level: finding.level,
+                file: finding.file,
+                line: finding.line,
+                title: finding.title,
+                rule: finding.rule ?? '',
+                status: finding.status,
+                decision: decisionOf(finding) ?? '',
+                note: review.decisions[finding.id]?.note ?? finding.note ?? '',
+            })),
+            decisions: { accepted, rejected, discussed, pending: review.findings.length - accepted - rejected - discussed },
+            publish: {
+                findings: review.findings.filter((finding) => finding.status === 'published').length,
+                notes: review.notes.filter((note) => note.posted.trim() !== '').length,
+                replies: review.drafts.filter((draft) => draft.replied).length,
+            },
+            timeline: this.store.recentEvents(id, 200).map((event) => ({ at: event.at, actor: event.actor, type: event.type })),
+            limitations: [
+                tr(
+                    'Модель, харнесс и версия скилла агента в v1 не фиксируются: события хранят только актора (`human`/`agent`/`system`).',
+                    'The agent model, harness and skill version are not recorded in v1: events store only the actor (`human`/`agent`/`system`).',
+                ),
+                tr(
+                    'Хэш правил подтверждает выдержку документа, а не весь репозиторий; перегенерируйте паспорт после новых коммитов.',
+                    'The rule hash covers the document excerpt, not the whole repository; regenerate the evidence after new commits.',
+                ),
+                tr(
+                    'Таймлайн ограничен последними 200 событиями, вывод проверок — 20 000 символами (голова и хвост).',
+                    'The timeline is limited to the last 200 events and check output to 20,000 characters (head and tail).',
+                ),
+            ],
+        };
     }
 
     // ---------------------------------------------------------------- sync

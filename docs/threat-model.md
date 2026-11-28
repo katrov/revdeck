@@ -86,4 +86,7 @@ context isolation, not a security boundary.
   (or GitLab project `/uploads/`); attachments are restricted to raster images and videos and are
   checked by extension, MIME and file signature.
 - Publishing is impossible without an `approval_id`; the MCP publish tool does not create one.
+- Check output is stored locally after best-effort `redact` (known token patterns only), is readable by
+  the agent through `checks.list`, and is included in the JSON evidence artifact. Treat that artifact as
+  sensitive before attaching it to a platform: masking is a heuristic, not a guarantee.
 - `revdeck doctor` shows which permissions and adapters are active.

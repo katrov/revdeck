@@ -11,6 +11,7 @@ describe('RPC capabilities', () => {
             'publish.approve',
             'publish.commit',
             'checks.run',
+            'evidence.get',
             'decisions.put',
             'comments.update',
             'comments.delete',
@@ -34,9 +35,10 @@ describe('RPC capabilities', () => {
     });
 
     it('keeps read/draft methods for the agent', () => {
-        for (const method of ['rules.get', 'reviews.get', 'drafts.put', 'findings.put', 'publish.preview', 'features.context']) {
+        for (const method of ['rules.get', 'reviews.get', 'drafts.put', 'findings.put', 'publish.preview', 'features.context', 'checks.list']) {
             expect(AGENT_POLICY.allows(method)).toBe(true);
         }
+        expect(AGENT_POLICY.allows('evidence.get')).toBe(false);
         for (const method of ['checks.run', 'publish.approve', 'publish.commit', 'features.create']) {
             expect(HUMAN_POLICY.allows(method)).toBe(true);
         }

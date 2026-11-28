@@ -11,15 +11,26 @@ const TOKEN_PATTERNS: [RegExp, string][] = [
     [/([?&](?:private_token|access_token|token|key)=)[^&\s]+/gi, '$1***'],
 ];
 
-/** Убирает ANSI, управляющие символы и секреты из текста, который уходит в лог/UI. */
-export function redact(value: unknown): string {
+function sanitize(value: unknown): string {
     let text = String(value ?? '')
         .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
         .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ' ');
     for (const [pattern, replacement] of TOKEN_PATTERNS) {
         text = text.replace(pattern, replacement);
     }
-    return text.slice(0, 4000);
+    return text;
+}
+
+/** Убирает ANSI, управляющие символы и секреты из текста, который уходит в лог/UI. */
+export function redact(value: unknown): string {
+    return sanitize(value).slice(0, 4000);
+}
+
+/** Очищенный вывод с сохранением хвоста: для компиляторов и тестов причина обычно в конце. */
+export function redactClip(value: unknown, limit = 20_000, tail = 6000): string {
+    const text = sanitize(value);
+    if (text.length <= limit) return text;
+    return `${text.slice(0, Math.max(0, limit - tail))}\n… [truncated] …\n${text.slice(-tail)}`;
 }
 
 /** Однострочная версия для терминала. */

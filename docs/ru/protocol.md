@@ -93,8 +93,10 @@
 | `publish.preview` | `review`, `kind`, `ids[]` | план + предупреждения |
 | `publish.approve` | `review`, `kind`, `ids[]`, `hash` | `approvalId`, `expiresAt` |
 | `publish.commit` | `review`, `approvalId` | результаты по пунктам |
-| `rules.get` | `review` | markdown правил, проверки, предупреждения |
-| `checks.run` | `review`, `allowRun`, `ids[]` | результаты проверок (human-only) |
+| `rules.get` | `review`, `shard?` | markdown правил, проверки, предупреждения; с `shard: {index, count}` — только пути шарда (`1 ≤ index ≤ count ≤ min(32, файлов)`) |
+| `checks.list` | `review` | последний записанный прогон по каждой проверке (read) |
+| `evidence.get` | `review` | переносимый паспорт ревью (хэши правил, прогоны, замечания, решения, таймлайн) |
+| `checks.run` | `review`, `allowRun`, `ids[]` | результаты проверок; выполненные прогоны сохраняются (human-only) |
 
 ## Капабилити
 
@@ -103,10 +105,11 @@
   `reviews.*` (чтение/open/refresh), `diff.get`, `rules.get`, `features.list/get/context/forReview`,
   `features.addNote/updateNote/deleteNote` (автор принудительно `agent`; только свои заметки),
   `drafts.put`, `findings.put/list`, `summary.put`, `notes.*` (серверные поля публикации
-  игнорируются), `publish.preview`, `projects.list`, `versions.*`, `analytics.get`, `metrics.get`, `messages.list/add`, `secrets.get`.
+  игнорируются), `publish.preview`, `checks.list`, `projects.list`, `versions.*`, `analytics.get`,
+  `metrics.get`, `messages.list/add`, `secrets.get`.
 
 Human-only методы возвращают `CAPABILITY` на мосту: `publish.approve`, `publish.commit`,
-`checks.run`, `decisions.put`, `comments.update/delete`, `reactions.*`, `attachments.upload`,
+`checks.run`, `evidence.get`, `decisions.put`, `comments.update/delete`, `reactions.*`, `attachments.upload`,
 `reviews.remove`, `projects.register/update/remove`, `auth.status`/`auth.login`,
 `settings.get`/`settings.put` и администрирование фич
 (`features.create/update/delete/addReviews/removeReview/reorder`).
