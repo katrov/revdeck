@@ -104,22 +104,25 @@ The core guarantees:
   GitHub attachments are not supported by its public API.
 - Review summary, findings with severity (`blocker`/`major`/`minor`/`question`), stable finding ids,
   decisions (`accept`/`reject`/`discuss`), private agent notes and publish status.
-- Multi-agent review roles and shards (`review.agents`, `review.roles`, custom roles); the daemon
-  stores the lead's merged result.
+- Multi-agent review roles and shards (`review.agents`, `review.roles`, custom roles), plus an
+  ad-hoc `verifier` role for an adversarial pass over the lead's candidates; the daemon stores the
+  lead's merged result.
+- Portable review evidence (`revdeck evidence`): rule documents with excerpt hashes, actual check runs
+  with commits, findings with human decisions, publication counts and the event timeline.
 - Analytics: accepted/rejected/pending findings, acceptance rate, threads, drafts, rejected
   suggestions.
 - Optional secret scan with masked previews only.
 - Optional review version history by head/base SHA.
 - Change groups: explicit or derived by file kind/module.
-- Project checks: argv, path scoping; the agent only plans, a human runs them in the UI or host CLI with the full command shown.
+- Project checks: argv, path scoping; the agent only plans, a human runs them in the UI or host CLI with the full command shown. Every executed run is stored with the working-copy commit it ran on, exit code and redacted output, and the latest run per check reaches the agent context as evidence; spawn failures and skipped runs are not stored.
 - Read-only reviews: drafts, findings, comments, reactions, checks and publishing are disabled.
 - Export/import of the legacy file format.
 
 ## Agent interfaces
 
-- **MCP server** over stdio with tools for status, list, open, context, threads, diff, rules, draft
-  replies, draft findings, summary, line notes, review messages to the agent, feature context/notes,
-  publish preview and publish.
+- **MCP server** over stdio with tools for status, list, open, context, threads, diff, rules, checks
+  and last check runs, draft replies, draft findings, summary, line notes, review messages to the agent,
+  feature context/notes, publish preview and publish.
 - **CLI** with the same capabilities for harnesses without MCP.
 - **Explicit scenario entry points**: `revdeck review` / `revdeck feedback` and `/revdeck review|feedback`
   fix "someone else's MR" or "your own MR" before the agent starts. `revdeck_context` takes

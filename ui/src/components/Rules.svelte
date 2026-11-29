@@ -6,7 +6,10 @@
 
     let loading = $state(true);
     let error = $state('');
-    let rules = $state<{ markdown: string; configPath: string | null; warnings: string[]; checks: { id: string; name: string; argv: string[]; consent: boolean; matched: boolean }[] } | null>(null);
+    type CheckRunView = { checkId: string; status: string; exitCode: number | null; output: string; commitSha: string; startedAt: string; durationMs: number };
+    let rules = $state<{ markdown: string; configPath: string | null; warnings: string[]; checks: { id: string; name: string; argv: string[]; consent: boolean; matched: boolean }[]; runs?: CheckRunView[] } | null>(null);
+    const lastRuns = $derived(new Map((rules?.runs ?? []).map((run) => [run.checkId, run])));
+    const headSha = $derived(app.review?.info.commit.head ?? '');
     let checkResults = $state<Record<string, { status: string; output: string; durationMs: number }>>({});
     let checkBusy = $state<string | null>(null);
     let secrets = $state<{ enabled: boolean; scan: string; findings: { rule: string; title: string; file: string; line: number; preview: string }[] } | null>(null);
@@ -31,6 +34,9 @@
         try {
             const { results } = await runChecks(review.id, ids);
             for (const result of results) checkResults[result.id] = result;
+            // Колонка «последний прогон» читает rules.runs: без перезагрузки она
+            // показывала бы старый статус рядом со свежим выводом.
+            void getRules(review.id).then((data) => (rules = data.rules)).catch(() => undefined);
             const failed = results.filter((result) => result.status !== 'passed' && result.status !== 'skipped');
             notify(failed.length ? t(`Проверки: ${failed.length} с ошибками`, `Checks: ${failed.length} failed`) : t('Проверки прошли', 'Checks passed'), failed.length ? 'error' : 'ok');
         } catch (cause) {
@@ -93,6 +99,7 @@
                         <th style="padding: 4px 6px">id</th>
                         <th style="padding: 4px 6px">{t('команда', 'command')}</th>
                         <th style="padding: 4px 6px">{t('относится к diff', 'matched by diff')}</th>
+                        <th style="padding: 4px 6px">{t('последний прогон', 'last run')}</th>
                         <th style="padding: 4px 6px"></th>
                     </tr>
                 </thead>
@@ -102,6 +109,17 @@
                             <td style="padding: 4px 6px" class="mono">{check.id}</td>
                             <td style="padding: 4px 6px" class="mono small">{check.argv.join(' ')}</td>
                             <td style="padding: 4px 6px">{check.matched ? t('да', 'yes') : t('нет', 'no')}</td>
+                            <td style="padding: 4px 6px">
+                                {#if lastRuns.get(check.id)}
+                                    {@const run = lastRuns.get(check.id)!}
+                                    {@const known = headSha !== '' && run.commitSha !== ''}
+                                    {@const current = known && run.commitSha === headSha}
+                                    <span class="badge {run.status === 'passed' ? 'ok' : 'err'}">{run.status}</span>
+                                    <span class="muted small">{!known ? t('коммит не записан', 'commit not recorded') : current ? t('актуальный коммит', 'current commit') : t('устаревший прогон', 'stale run')}</span>
+                                {:else}
+                                    <span class="muted small">{t('не запускалась', 'never run')}</span>
+                                {/if}
+                            </td>
                             <td style="padding: 4px 6px">
                                 {#if check.matched && !app.review?.readOnly}
                                     <button class="btn icon" type="button" title={t('Запустить проверку', 'Run check')} disabled={checkBusy !== null} onclick={() => void runCheck(check.id)}>▶</button>
@@ -113,8 +131,14 @@
                         </tr>
                         {#if checkResults[check.id]?.output}
                             <tr>
-                                <td colspan="4" style="padding: 4px 6px">
+                                <td colspan="5" style="padding: 4px 6px">
                                     <pre style="margin: 0; max-height: 220px">{checkResults[check.id]!.output}</pre>
+                                </td>
+                            </tr>
+                        {:else if lastRuns.get(check.id)?.output && lastRuns.get(check.id)!.status !== 'passed'}
+                            <tr>
+                                <td colspan="5" style="padding: 4px 6px">
+                                    <pre style="margin: 0; max-height: 220px">{lastRuns.get(check.id)!.output}</pre>
                                 </td>
                             </tr>
                         {/if}

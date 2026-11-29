@@ -1,7 +1,10 @@
 import type { ReviewView } from './daemon/view.js';
 import { truncate, when } from './cli/format.js';
 import type { Locale } from './core/locale.js';
+import type { CheckRun } from './core/types.js';
 import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, roleCriteriaText, type ResolvedReviewRole } from './core/review-roles.js';
+import { shardPaths } from './core/shard.js';
+import { headTailLines } from './core/clip.js';
 import { isOwnReview, suggestedScenario as detectSuggestedScenario, type ReviewScenario } from './core/scenario.js';
 
 export interface RulesPayload {
@@ -9,6 +12,8 @@ export interface RulesPayload {
     configPath: string | null;
     warnings: string[];
     checks: { id: string; name: string; argv: string[]; consent: boolean; matched: boolean }[];
+    /** Последние фактические прогоны: доказательство для `coverage`, а не только план. */
+    runs?: CheckRun[];
     language: Locale;
     /** 0 — без ограничения размера контекста. */
     maxBytes?: number;
@@ -43,11 +48,16 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         : effectiveRoleIds(agents, planRoles as unknown as string[])
               .map((id) => resolveReviewRole(id, language))
               .filter((role): role is ResolvedReviewRole => Boolean(role));
-    const selectedRole = options.role ? roles.find((role) => role.id === options.role) : undefined;
+    // Верификатор вызывается лидом ad hoc и может не входить в настроенный план ролей.
+    const selectedRole = options.role
+        ? (roles.find((role) => role.id === options.role) ?? resolveReviewRole(options.role, language) ?? undefined)
+        : undefined;
     if (options.role && !selectedRole) throw new Error(`unknown review role: ${options.role}`);
     const shardCount = options.shard?.count ?? 1;
     const shardIndex = options.shard?.index ?? 1;
-    const visibleFiles = shardCount > 1 ? review.files.filter((_, index) => index % shardCount === shardIndex - 1) : review.files;
+    const shardSet = shardCount > 1 ? shardPaths(review.files, shardIndex, shardCount) : null;
+    const visibleFiles = shardSet ? review.files.filter((file) => shardSet.has(file.path)) : review.files;
+    const otherFiles = shardSet ? review.files.filter((file) => !shardSet.has(file.path)) : [];
     const visiblePaths = new Set(visibleFiles.map((file) => file.path));
     const visibleThreads = shardCount > 1 ? review.threads.filter((thread) => !thread.path || visiblePaths.has(thread.path)) : review.threads;
     const visibleNotes = shardCount > 1 ? review.notes.filter((note) => visiblePaths.has(note.file)) : review.notes;
@@ -196,13 +206,23 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         }
         if (options.role || shardCount > 1) {
             push(t(
-                'Это независимый шард-ревьюер. Не вызывай revdeck_draft_findings, revdeck_set_summary, revdeck_draft_reply: верни лид-агенту JSON с замечаниями и короткой выжимкой.',
-                'This is an independent shard reviewer. Do not call revdeck_draft_findings, revdeck_set_summary or revdeck_draft_reply: return JSON with findings and a short summary to the lead agent.',
+                'Это независимый ревьюер части diff. Не вызывай revdeck_draft_findings, revdeck_set_summary, revdeck_draft_reply: верни лид-агенту JSON с замечаниями и короткой выжимкой.',
+                'This is an independent reviewer of one diff part. Do not call revdeck_draft_findings, revdeck_set_summary or revdeck_draft_reply: return JSON with findings and a short summary to the lead agent.',
             ));
+            if (shardCount > 1) {
+                push(t(
+                    'Ты видишь только файлы своего шарда. Список остальных файлов ниже — для ориентации: если изменение задевает контракт вне шарда (общий тип, вызывающий код, конфиг), вынеси это отдельным пунктом в выжимку для лида, а не замечанием.',
+                    'You only see the files of your shard. The list of other files below is for orientation: if the change touches a contract outside your shard (shared type, caller, config), report it as a separate item for the lead, not as a finding.',
+                ));
+            }
         } else {
             push(t(
                 'Ты лид-агент: запусти по одному субагенту на роль и шард, передай каждому `revdeck_context --role <role> --shard i/N`, собери JSON, убери дубли по file:line:title и только потом запиши итоговые findings и summary.',
                 'You are the lead agent: spawn one subagent per role and shard, give each `revdeck_context --role <role> --shard i/N`, collect JSON, deduplicate by file:line:title, and only then write the final findings and summary.',
+            ));
+            push(t(
+                'Если вы делили diff на шарды: после сбора результатов сделай cross-cut проход по полному списку файлов и изменённым публичным контрактам (общий тип, вызывающий код, связанные файлы в разных шардах) — швов не видит ни один воркер. В `coverage` укажи оси прогона: роли, число шардов, если использовались, и что проверено на швах.',
+                'If you split the diff into shards: after collecting results, do a cross-cut pass over the full file list and the changed public contracts (shared types, callers, related files in different shards) — no worker sees those seams. Record the run axes in `coverage`: roles, shard count if any, and what the seam check covered.',
             ));
         }
         push('');
@@ -247,6 +267,20 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
     push(`## ${t('Файлы', 'Files')} (${visibleFiles.length}${shardCount > 1 ? ` / ${review.files.length}` : ''})`);
     for (const file of visibleFiles) {
         push(`- ${file.path} (${file.status}, +${file.additions} −${file.deletions})${file.binary ? ' [binary]' : ''}`);
+    }
+    if (shardCount > 1) {
+        if (!visibleFiles.length) {
+            push(t(
+                `> В шарде ${shardIndex}/${shardCount} нет файлов: уменьшите число шардов или проверьте швы как лид.`,
+                `> Shard ${shardIndex}/${shardCount} has no files: reduce the shard count or check the seams as the lead.`,
+            ));
+        }
+        if (otherFiles.length) {
+            const shown = otherFiles.slice(0, 40).map((file) => `\`${file.path}\``);
+            const rest = otherFiles.length > shown.length ? ` ${t(`и ещё ${otherFiles.length - shown.length}`, `and ${otherFiles.length - shown.length} more`)}` : '';
+            push('');
+            push(`${t('Вне этого шарда (без diff)', 'Outside this shard (no diff)')}: ${shown.join(', ')}${rest}`);
+        }
     }
     push('');
     if (review.groups?.length) {
@@ -298,10 +332,50 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         }
         push('');
     }
-    if (rules.checks.length) {
+    const checkRuns = rules.runs ?? [];
+    if (rules.checks.length || checkRuns.length) {
         push(`## ${t('Проверки', 'Checks')}`);
         for (const check of rules.checks) {
             push(`- ${check.id}: \`${check.argv.join(' ')}\`${check.matched ? '' : ` (${t('не относится к diff', 'does not match the diff')})`}${check.consent ? ` · ${t('требует подтверждения', 'requires confirmation')}` : ''}`);
+        }
+        const matchedChecks = rules.checks.filter((check) => check.matched);
+        if (rules.checks.length && !matchedChecks.length) {
+            push(t('> Ни одна проверка не применима к этому diff.', '> No check applies to this diff.'));
+        }
+        if (!checkRuns.length) {
+            if (matchedChecks.length) {
+                push(t(
+                    '> Фактических прогонов нет: типы и тесты не проверены. `coverage` не может опираться на проверки, пока человек не запустит их в UI или через `revdeck checks --run --yes`.',
+                    '> No check runs yet: types and tests are not verified. `coverage` cannot rely on checks until a human runs them in the UI or via `revdeck checks --run --yes`.',
+                ));
+            }
+        } else {
+            const head = review.info.commit.head;
+            push(t('Последние прогоны:', 'Last check runs:'));
+            let hasStale = false;
+            for (const run of checkRuns) {
+                const known = head !== '' && run.commitSha !== '';
+                const current = known && run.commitSha === head;
+                if (known && !current) hasStale = true;
+                const stamp = !known
+                    ? t('коммит не записан', 'commit not recorded')
+                    : current
+                      ? t('актуальный коммит', 'current commit')
+                      : `${t('коммит', 'commit')} ${run.commitSha.slice(0, 12)} (${t('устаревший', 'stale')})`;
+                const exit = run.exitCode === null || run.exitCode === undefined ? '' : ` (exit ${run.exitCode})`;
+                push(`- ${run.checkId}: ${run.status}${exit} · ${when(run.startedAt, language)} · ${stamp} · ${Math.round(run.durationMs)}ms`);
+                if (run.status !== 'passed' && run.output) {
+                    push('```');
+                    push(headTailLines(run.output, 12).join('\n'));
+                    push('```');
+                }
+            }
+            if (hasStale) {
+                push(t(
+                    '> Прогон на устаревшем коммите не доказывает, что текущий diff проверен: его нужно повторить.',
+                    '> A run on an older commit does not prove the current diff was checked: repeat it.',
+                ));
+            }
         }
         push('');
     }
@@ -337,18 +411,31 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
 }
 
 /** Структурированный вариант для --json и MCP structuredContent. */
-export function contextPayload(review: ReviewView, rules: RulesPayload, scenario?: ReviewScenario): Record<string, unknown> {
+export function contextPayload(
+    review: ReviewView,
+    rules: RulesPayload,
+    scenario?: ReviewScenario,
+    options: { shard?: { index: number; count: number } } = {},
+): Record<string, unknown> {
+    // Structured/JSON-контекст скоупится так же, как текстовый: иначе воркер
+    // увидел бы в нём файлы чужих шардов, хотя правила уже ограничены его путями.
+    const shard = options.shard && options.shard.count > 1 ? options.shard : null;
+    const shardSet = shard ? shardPaths(review.files, shard.index, shard.count) : null;
+    const files = shardSet ? review.files.filter((file) => shardSet.has(file.path)) : review.files;
+    const visiblePaths = new Set(files.map((file) => file.path));
+    const threads = shardSet ? review.threads.filter((thread) => !thread.path || visiblePaths.has(thread.path)) : review.threads;
+    const notes = shardSet ? review.notes.filter((note) => visiblePaths.has(note.file)) : review.notes;
     return {
         review: {
             id: review.id,
             info: review.info,
             stats: review.stats,
-            files: review.files,
+            files,
             summary: review.summary,
-            threads: review.threads,
+            threads,
             findings: review.findings,
             drafts: review.drafts,
-            notes: review.notes,
+            notes,
             agentMessages: review.agentMessages ?? [],
             errors: review.errors,
             stale: review.stale,

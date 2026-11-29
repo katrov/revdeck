@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Check runs are stored as review evidence: `check_runs` keeps argv, exit code, redacted output and the
+  commit of every executed check. The Rules tab, `revdeck checks --last`, the new read-only MCP tool
+  `revdeck_checks` and `revdeck_context` show the latest run per check; a run on an older commit is
+  marked stale, and `skipped` runs are never stored.
+- `checks.list` RPC (read scope, available to the devcontainer bridge) and `revdeck context --shard`
+  now also scopes `rules.get` to the shard files.
+- `revdeck evidence <N> [--format md|json] [--out <file>]`: a portable review passport with rule
+  documents and excerpt hashes, actual check runs with commits, findings with human decisions,
+  publication counts and the event timeline. `evidence.get` RPC backs it; the artifact is generated on
+  request and states explicitly that the agent model and harness are not recorded in v1.
+- `verifier` role: an adversarial pass over the lead's candidate findings. The lead spawns it ad hoc
+  (`revdeck context --role verifier`), passes the candidates JSON, and keeps only `confirmed` items;
+  `needs-evidence` becomes a question and the pass is recorded in `coverage`. The role is not part of the
+  default plan, and selecting a built-in role no longer requires listing it in `review.roles`.
+
+### Changed
+
+- Shards are partitioned by cohesion (a module directory stays together, a test follows the shard of its
+  subject file) and balanced by changed lines instead of `index % N`. A shard gets rules only for its own
+  paths and sees the names of the other files without their diff; the lead is instructed to run a
+  cross-cut pass over the seams and to record the run axes in `coverage`.
+- `AGENTS.md`, `CLAUDE.md`, `REVIEW.md`, `skills/`, `.agents/`, `.claude/`, `.codex/`, `.cursor/` and
+  `.revdeck.yml` are high risk: a change to review rules or agent instructions always gets the full
+  procedure and is never treated as "docs only".
+
+### Fixed
+
+- A check that exits with a non-zero code is recorded as `failed` with its exit code and output instead
+  of a generic `error`, so a red `tsc`/test run is usable as evidence.
+- A check that never started (missing binary, timeout, maxBuffer) is recorded as `error` and is not
+  stored as a run, instead of a fake `failed (exit 1)` with empty output.
+- Check evidence records the working-copy HEAD measured at run time; a run is only marked current when
+  that SHA matches the review snapshot, and an unknown commit is no longer reported as stale.
+- Shard requests are bounded (`1 ≤ index ≤ count ≤ min(32, files)`) on every path, so a malformed
+  `shard` cannot allocate a huge array in the daemon; partition tie-breaks no longer depend on the
+  process locale.
+
 ## [0.18.0] - 2026-11-28
 
 ### Added

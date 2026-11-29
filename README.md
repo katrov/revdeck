@@ -73,7 +73,16 @@ and a web UI. Platform tokens stay on the host.
   are disabled. Previews are cached in memory and do not create a review or metrics event.
 - **Risk-sized review.** The context computes a conservative fast/full profile from the diff and the
   changed paths; small docs/code changes get a short pass, while auth, migrations, CI, contracts and
-  large diffs require the full procedure.
+  large diffs require the full procedure. Process rules — `AGENTS.md`, `skills/`, `.agents/`, `.claude/`,
+  `.revdeck.yml` — are high risk by definition: a change to the review criteria is never "docs only".
+- **Checks as evidence.** Every check a human actually runs is stored with its commit, exit code and
+  redacted output, shown in the Rules tab and `revdeck checks --last`, and included in the agent context,
+  so `coverage` cites a run instead of a promise. A run on an older commit is marked stale.
+- **Review evidence.** `revdeck evidence <N>` produces a portable artifact: rule documents with excerpt
+  hashes, actual check runs with commits, findings with human decisions, publication and the event
+  timeline. Attach it to the MR or archive it in CI; the agent model and harness are deliberately not
+  recorded in v1, and the artifact says so. The JSON form includes check output, so treat it as
+  sensitive: token masking is best-effort.
 - **Merge-aware review.** Every open MR/PR review keeps its target branch, diff base/head and merge
   state. Conflict or "behind target" is surfaced before findings, so a clean merge-base diff is not
   mistaken for a mergeable MR. Local diffs and snapshots from older versions may not have merge info.
@@ -187,7 +196,8 @@ Russian READMEs live in this repository; translation fixes are welcome.
 | `revdeck react <N> --note <id> --emoji <name>` | toggle a reaction on a platform comment |
 | `revdeck attach <N> --file <image-or-video>` | upload an attachment and print its markdown link |
 | `revdeck rules [--explain <path>]` | effective rules |
-| `revdeck checks <N> [--run --yes]` | project checks |
+| `revdeck checks <N> [--last] [--run --yes]` | project checks, last runs, human-run execution |
+| `revdeck evidence <N> [--format md\|json] [--out <file>]` | review evidence: rules, checks, decisions, timeline |
 | `revdeck export/import <N>` | legacy file exchange |
 | `revdeck ui [N]` | local web UI |
 | `revdeck daemon <start\|stop\|restart\|status\|logs\|install\|uninstall>` | daemon lifecycle; `--port`, `logs --follow`, `status/logs --json` |
@@ -326,10 +336,17 @@ The lead agent reads this plan from `revdeck_context`, starts one subagent per r
 return findings as JSON and do not write to revdeck; the lead deduplicates by `file:line:title` and writes
 the final summary/findings once.
 
+A shard is a coverage unit, not an ensemble. Files are grouped by cohesion (module directory, a file with
+its test), a shard gets rules only for its own paths, and it sees the names of the other files without
+their diff. No worker sees the seams, so the lead runs a cross-cut pass over the full file list and the
+changed public contracts, and records the run axes in `coverage`. Independent runs of the same lens
+(replication) are configured as `agents: 3, roles: [correctness]`.
+
 Built-in roles: `correctness`, `architecture`, `tests`, `security`, `performance`, `compatibility`,
 `docs`, `concurrency`, `ux`, `data`, `api`, `dependencies`, `observability`, `build`, `privacy`,
-`general`. Default is three agents with correctness, architecture and tests. A role list shorter than
-`agents` is repeated. Custom roles with a title, description, criteria and instructions live in
+`general`. The separate `verifier` role is invoked by the lead ad hoc with the candidates JSON and
+confirms or refutes each finding; it is not part of the default plan. Default is three agents with
+correctness, architecture and tests. A role list shorter than `agents` is repeated. Custom roles with a title, description, criteria and instructions live in
 `review.customRoles`.
 
 Several reviews can be opened together: `revdeck open 345 344 556` or `revdeck_open` with an array of
@@ -403,7 +420,7 @@ otherwise it can start a second daemon inside the container.
 ```
 
 Tools: `revdeck_status`, `revdeck_list`, `revdeck_open`, `revdeck_context`, `revdeck_threads`,
-`revdeck_diff`, `revdeck_rules`, `revdeck_draft_reply`, `revdeck_draft_findings`,
+`revdeck_diff`, `revdeck_rules`, `revdeck_checks`, `revdeck_draft_reply`, `revdeck_draft_findings`,
 `revdeck_set_summary`, `revdeck_notes`, `revdeck_messages`, `revdeck_feature`, `revdeck_feature_note`,
 `revdeck_publish_preview`, `revdeck_publish`.
 

@@ -93,8 +93,10 @@ bridge is authorized by transport capability: `agent` may read and draft, but hu
 | `publish.preview` | `review`, `kind`, `ids[]` | plan + warnings |
 | `publish.approve` | `review`, `kind`, `ids[]`, `hash` | `approvalId`, `expiresAt` |
 | `publish.commit` | `review`, `approvalId` | per-item results |
-| `rules.get` | `review` | rules markdown, checks, warnings |
-| `checks.run` | `review`, `allowRun`, `ids[]` | check results (human-only) |
+| `rules.get` | `review`, `shard?` | rules markdown, checks, warnings; with `shard: {index, count}` only the shard paths (`1 ≤ index ≤ count ≤ min(32, files)`) |
+| `checks.list` | `review` | last recorded run per check (read scope) |
+| `evidence.get` | `review` | portable review evidence (rules hashes, runs, findings, decisions, timeline) |
+| `checks.run` | `review`, `allowRun`, `ids[]` | check results; executed runs are persisted (human-only) |
 
 ## Capabilities
 
@@ -103,10 +105,11 @@ bridge is authorized by transport capability: `agent` may read and draft, but hu
   `reviews.*` (read/open/refresh), `diff.get`, `rules.get`, `features.list/get/context/forReview`,
   `features.addNote/updateNote/deleteNote` (author forced to `agent`; only own notes),
   `drafts.put`, `findings.put/list`, `summary.put`, `notes.*` (server-only publication fields ignored),
-  `publish.preview`, `projects.list`, `versions.*`, `analytics.get`, `metrics.get`, `messages.list/add`, `secrets.get`.
+  `publish.preview`, `checks.list`, `projects.list`, `versions.*`, `analytics.get`, `metrics.get`,
+  `messages.list/add`, `secrets.get`.
 
 Human-only methods return `CAPABILITY` on the bridge: `publish.approve`, `publish.commit`,
-`checks.run`, `decisions.put`, `comments.update/delete`, `reactions.*`, `attachments.upload`,
+`checks.run`, `evidence.get`, `decisions.put`, `comments.update/delete`, `reactions.*`, `attachments.upload`,
 `reviews.remove`, `projects.register/update/remove`, `auth.status`/`auth.login`,
 `settings.get`/`settings.put`, and feature administration
 (`features.create/update/delete/addReviews/removeReview/reorder`).

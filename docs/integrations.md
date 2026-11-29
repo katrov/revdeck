@@ -90,6 +90,7 @@ For Claude Code, add the tools to `.claude/settings.local.json` (personal) or `.
       "mcp__revdeck__revdeck_threads",
       "mcp__revdeck__revdeck_diff",
       "mcp__revdeck__revdeck_rules",
+      "mcp__revdeck__revdeck_checks",
       "mcp__revdeck__revdeck_notes",
       "mcp__revdeck__revdeck_feature",
       "mcp__revdeck__revdeck_feature_note",

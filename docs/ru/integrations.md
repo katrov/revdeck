@@ -91,6 +91,7 @@ revdeck в основном только читают; черновики и п�
       "mcp__revdeck__revdeck_threads",
       "mcp__revdeck__revdeck_diff",
       "mcp__revdeck__revdeck_rules",
+      "mcp__revdeck__revdeck_checks",
       "mcp__revdeck__revdeck_notes",
       "mcp__revdeck__revdeck_feature",
       "mcp__revdeck__revdeck_feature_note",

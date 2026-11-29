@@ -76,6 +76,11 @@ is not stored in the review, the daemon or the database.
   `info`/`diff`/`threads` and never enter SQLite or the review list.
 - `review_events` — append-only quality log (actor, type, finding/thread/rule, payload); metrics read
   it instead of relying on the current snapshot.
+- Review evidence (`revdeck evidence`) is derived on request from the snapshot, the rule excerpts and
+  the event log; it is never stored as a second source of truth.
+- `check_runs` — executed check artifacts (argv, exit code, redacted output, measured commit, timings).
+  Only runs with a real exit code are stored: `skipped` and spawn failures are not; the latest run per check is injected into the agent context and
+  shown in the Rules tab, so `coverage` can cite evidence instead of an intention.
 - `ReviewInfo.merge` — mergeability at the last sync: target branch, diff base/head, platform detail
   and `clean`/`conflict`/`behind`/`unknown`/`unavailable`. It is separate from the merge-base diff.
 - `Thread`/`Note` — shared discussion model.

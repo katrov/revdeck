@@ -61,10 +61,129 @@ describe('multi-agent context', () => {
         const text = renderContext(review, rules, { role: 'correctness', shard: { index: 1, count: 2 } });
         expect(text).toContain('Role: Correctness');
         expect(text).toContain('Shard: 1/2');
-        expect(text).toContain('src/a.ts');
-        expect(text).not.toContain('src/b.ts');
+        expect(text).toContain('- src/a.ts');
+        expect(text).not.toContain('- src/b.ts');
+        expect(text).toContain('Outside this shard (no diff): `src/b.ts`');
         expect(text).toContain('Do not call revdeck_draft_findings');
         expect(text).toContain('§6, §10');
+    });
+
+    it('names the shard axes: cross-cut for the lead, contract flags for a shard', () => {
+        const lead = renderContext(review, rules);
+        expect(lead).toContain('cross-cut');
+        expect(lead).toContain('Record the run axes in `coverage`');
+        const worker = renderContext(review, rules, { role: 'correctness', shard: { index: 1, count: 2 } });
+        expect(worker).toContain('You only see the files of your shard');
+        expect(worker).toContain('outside your shard');
+    });
+
+    it('renders an ad-hoc verifier role that is not in the plan', () => {
+        const text = renderContext(review, rules, { role: 'verifier' });
+        expect(text).toContain('Role: Verifier');
+        expect(text).toContain('confirmed | refuted | needs-evidence');
+        expect(text).toContain('§7, §12');
+    });
+
+    it('warns when the assigned shard has no files', () => {
+        const text = renderContext(review, rules, { role: 'correctness', shard: { index: 3, count: 3 } });
+        expect(text).toContain('Shard 3/3 has no files');
+    });
+
+    it('shows check runs as evidence and flags a stale run', () => {
+        const head = 'b'.repeat(40);
+        const withHead = { ...review, info: { ...review.info, commit: { base: '', start: '', head } } } as ReviewView;
+        const payload = {
+            ...rules,
+            checks: [{ id: 'tsc', name: 'tsc', argv: ['npx', 'tsc', '--noEmit'], consent: false, matched: true }],
+            runs: [
+                {
+                    reviewId: review.id,
+                    checkId: 'tsc',
+                    name: 'tsc',
+                    argv: ['npx', 'tsc', '--noEmit'],
+                    status: 'failed' as const,
+                    exitCode: 2,
+                    output: 'error TS1005: expected ;',
+                    commitSha: 'a'.repeat(40),
+                    startedAt: '2026-01-01T00:00:00Z',
+                    durationMs: 1200,
+                },
+            ],
+        };
+        const text = renderContext(withHead, payload);
+        expect(text).toContain('Last check runs:');
+        expect(text).toContain('tsc: failed (exit 2)');
+        expect(text).toContain('error TS1005');
+        expect(text).toContain('commit aaaaaaaaaaaa');
+        expect(text).toContain('A run on an older commit');
+    });
+
+    it('says explicitly when checks were never run', () => {
+        const payload = {
+            ...rules,
+            checks: [{ id: 'tsc', name: 'tsc', argv: ['npx', 'tsc'], consent: false, matched: true }],
+        };
+        const text = renderContext(review, payload);
+        expect(text).toContain('No check runs yet');
+        expect(text).toContain('`coverage` cannot rely on checks');
+    });
+
+    it('does not mark a run stale when the commit is unknown', () => {
+        const payload = {
+            ...rules,
+            checks: [{ id: 'tsc', name: 'tsc', argv: ['npx', 'tsc'], consent: false, matched: true }],
+            runs: [
+                {
+                    reviewId: review.id,
+                    checkId: 'tsc',
+                    name: 'tsc',
+                    argv: ['npx', 'tsc'],
+                    status: 'passed' as const,
+                    exitCode: 0,
+                    output: '',
+                    commitSha: '',
+                    startedAt: '2026-01-01T00:00:00Z',
+                    durationMs: 10,
+                },
+            ],
+        };
+        const text = renderContext(review, payload);
+        expect(text).toContain('commit not recorded');
+        expect(text).not.toContain('A run on an older commit');
+    });
+
+    it('shows recorded runs even after the check was removed from the config', () => {
+        const payload = {
+            ...rules,
+            checks: [],
+            runs: [
+                {
+                    reviewId: review.id,
+                    checkId: 'removed',
+                    name: 'removed',
+                    argv: ['true'],
+                    status: 'passed' as const,
+                    exitCode: 0,
+                    output: '',
+                    commitSha: '',
+                    startedAt: '2026-01-01T00:00:00Z',
+                    durationMs: 10,
+                },
+            ],
+        };
+        expect(renderContext(review, payload)).toContain('Last check runs:');
+    });
+
+    it('scopes the structured payload by shard like the text context', () => {
+        const first = contextPayload(review, rules, 'review', { shard: { index: 1, count: 2 } }) as {
+            review: { files: { path: string }[] };
+        };
+        const second = contextPayload(review, rules, 'review', { shard: { index: 2, count: 2 } }) as {
+            review: { files: { path: string }[] };
+        };
+        expect([...first.review.files, ...second.review.files].map((file) => file.path).sort()).toEqual(['src/a.ts', 'src/b.ts']);
+        expect(first.review.files).toHaveLength(1);
+        expect(second.review.files).toHaveLength(1);
     });
 });
 

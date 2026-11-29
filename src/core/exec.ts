@@ -115,11 +115,25 @@ export const run: Runner = async (command, args, options = {}) => {
                 shell: false,
             },
             (error, stdout, stderr) => {
-                const exitCode = (error as { code?: unknown } | null)?.code;
-                const code = typeof exitCode === 'number' ? exitCode : error ? 1 : 0;
+                const rawCode = (error as { code?: unknown } | null)?.code;
+                const signal = (error as { signal?: unknown } | null)?.signal;
+                // Строковый/пустой code — это не код выхода, а сбой запуска:
+                // команду не выполнили, и выдавать её за упавшую проверку нельзя.
+                const spawnFailure = Boolean(error) && typeof rawCode !== 'number';
+                const code = typeof rawCode === 'number' ? rawCode : error ? 1 : 0;
                 if (error && !(options.allowExitCodes ?? []).includes(code)) {
                     const reason = (stderr || stdout || error.message).trim();
-                    reject(Object.assign(new Error(reason.slice(0, 4000)), { command, code, stderr, stdout }));
+                    reject(
+                        Object.assign(new Error(reason.slice(0, 4000)), {
+                            command,
+                            code,
+                            rawCode,
+                            signal,
+                            spawnFailure,
+                            stderr,
+                            stdout,
+                        }),
+                    );
                     return;
                 }
                 resolve({ stdout, stderr, code });

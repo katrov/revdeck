@@ -190,6 +190,7 @@ Available roles:
 | `build` | CI, build, packaging, reproducibility | §8, §9 |
 | `privacy` | PII, personal data, logs and leaks | §9, §10 |
 | `general` | full review across all sections | §1–§12 |
+| `verifier` | confirms or refutes lead-provided candidates; never adds findings | §7, §12 |
 
 Custom roles live in `review.customRoles`; `roles` may reference built-ins or those keys:
 
@@ -206,6 +207,13 @@ review:
         Report only accessibility problems; do not repeat general architecture findings.
 ```
 
+`verifier` is not part of the default plan and normally should not be listed in `roles`: the lead
+spawns it after collecting candidates, passes them the findings JSON, and asks for a verdict per item
+(`confirmed` / `refuted` / `needs-evidence`) with a citation. Refuted candidates are dropped,
+`needs-evidence` becomes a question, and the lead records the verification pass in `coverage`. The
+verdict payload is JSON:
+`{"verdicts":[{"id":"f1","verdict":"confirmed","reason":"...","citation":"file:line or doc#section"}]}`.
+
 Custom ids cannot override a built-in role. `review.readOnly: true` disables all writes and publishing
 for that review (the UI shows a banner, the daemon rejects mutations).
 
@@ -216,6 +224,15 @@ a separate group per review and do not merge findings across MRs.
 for those files), plus a reminder not to write findings. The MCP tool accepts the same `role` and `shard`
 arguments. The lead agent should collect the workers' JSON, deduplicate by `file:line:title`, and only
 then call `revdeck_set_summary` / `revdeck_draft_findings`.
+
+A shard is a coverage unit, not an ensemble. Files are split by cohesion — a module directory stays
+together and a test file follows the shard of the file it tests — and then balanced by changed lines.
+A shard receives rules only for its own paths, sees the names of the other files without their diff, and
+must flag cross-shard contracts for the lead instead of writing them as findings. The lead runs a
+cross-cut pass over the full file list and changed public contracts and records the run axes in
+`coverage`. Replication of one lens (independent full runs) is `agents: 3, roles: [correctness]`.
+When there are fewer cohesion groups than shards, the largest group is split by file, so a test can end
+up in a different shard from its subject; the shard count is bounded by `min(32, files in the diff)`.
 
 ## rules
 
@@ -339,9 +356,17 @@ command before confirming.
 | `timeoutMs` | timeout (default 300,000) |
 
 Running: a human uses **Run matching** in the Rules tab (the dialog shows the full argv) or
-`revdeck checks <N> --run --yes` on the host; `revdeck checks` prints the commands first. Read-only
+`revdeck checks <N> --run --yes` on the host; `revdeck checks` prints the commands first.
+`revdeck checks <N> --last --json` returns `{runs: [{checkId, status, exitCode, commitSha, startedAt,
+durationMs, output}]}`; `--last` and `--run` are mutually exclusive. Read-only
 reviews disable the runner. The agent can only show the plan; the bridge returns `CAPABILITY` for
 `checks.run`. Host checks are not sandboxed yet.
+
+Every executed check is stored as a run artifact: argv, exit code, redacted output and the commit. The
+latest run per check is shown in the Rules tab, printed by `revdeck checks --last`, and injected into
+`revdeck_context`; the agent reads it with `revdeck_checks` and cannot execute checks itself. A run on an
+older commit is marked stale, so it cannot serve as proof for the current diff. Unconfirmed (`skipped`)
+runs are not stored: only actual executions are evidence.
 
 ## publish
 

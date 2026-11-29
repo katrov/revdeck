@@ -17,6 +17,8 @@ import { VERSION } from '../version.js';
 import { detectLocale, setLocale, tr } from '../core/locale.js';
 import { suggestedScenario } from '../core/scenario.js';
 import type { ReviewView } from '../daemon/view.js';
+import type { CheckRun } from '../core/types.js';
+import { headTailLines } from '../core/clip.js';
 
 interface FeatureDetailPayload {
     id: string;
@@ -421,7 +423,6 @@ server.registerTool(
         try {
             await scopedReview(review);
             const { review: view } = await call<{ review: ReviewView }>('reviews.get', { review, refresh: refresh === true });
-            const { rules } = await call<{ rules: RulesPayload }>('rules.get', { review });
             const parsedShard = shard
                 ? (() => {
                       const [index, count] = shard.split('/').map(Number) as [number, number];
@@ -431,6 +432,11 @@ server.registerTool(
                       return { index, count };
                   })()
                 : undefined;
+            // Шард получает правила только по своим путям, а не по всем файлам ревью.
+            const { rules } = await call<{ rules: RulesPayload }>('rules.get', {
+                review,
+                ...(parsedShard ? { shard: parsedShard } : {}),
+            });
             let text = renderContext(view, rules, {
                 maxBytes: max_bytes ?? rules.maxBytes ?? 200_000,
                 language: rules.language,
@@ -452,7 +458,7 @@ server.registerTool(
                     text += '```';
                 }
             }
-            return ok(text, contextPayload(view, rules, scenario));
+            return ok(text, contextPayload(view, rules, scenario, parsedShard ? { shard: parsedShard } : {}));
         } catch (error) {
             return failure(error);
         }
@@ -697,6 +703,52 @@ server.registerTool(
             await scopedReview(review);
             const { rules } = await call<{ rules: RulesPayload }>('rules.get', { review });
             return ok(rules.markdown, rules as unknown as Record<string, unknown>);
+        } catch (error) {
+            return failure(error);
+        }
+    },
+);
+
+server.registerTool(
+    'revdeck_checks',
+    {
+        title: 'Checks and last runs',
+        description:
+            'Configured project checks and the last recorded run of each: status, exit code, commit and output tail. ' +
+            'Read-only evidence for `coverage`. Running checks stays human-only (`revdeck checks --run --yes` or the UI); this tool cannot run them.',
+        inputSchema: { review: reviewSchema },
+    },
+    async ({ review }) => {
+        try {
+            await scopedReview(review);
+            const { rules } = await call<{ rules: RulesPayload }>('rules.get', { review });
+            const { review: view } = await call<{ review: ReviewView }>('reviews.get', { review });
+            const runs: CheckRun[] = rules.runs ?? [];
+            const head = view.info.commit.head;
+            const lines: string[] = [];
+            if (rules.checks.length) {
+                lines.push('Configured checks:');
+                for (const check of rules.checks) {
+                    lines.push(`- ${check.id}: \`${check.argv.join(' ')}\`${check.matched ? '' : ' (does not match the diff)'}${check.consent ? ' · requires confirmation' : ''}`);
+                }
+            } else {
+                lines.push('No checks are configured in .revdeck.yml.');
+            }
+            lines.push('');
+            if (!runs.length) {
+                lines.push('No runs recorded: types and tests are not verified. A human must run the checks; then repeat revdeck_context.');
+            } else {
+                lines.push('Last runs:');
+                for (const run of runs) {
+                    const current = head !== '' && run.commitSha === head;
+                    const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;
+                    lines.push(`- ${run.checkId}: ${run.status}${exit} · ${run.startedAt} · ${current ? 'current commit' : `commit ${run.commitSha.slice(0, 12) || '?'}`} · ${Math.round(run.durationMs)}ms`);
+                    if (run.status !== 'passed' && run.output) {
+                        lines.push(...headTailLines(run.output, 15).map((line) => `    ${line}`));
+                    }
+                }
+            }
+            return ok(lines.join('\n'), { checks: rules.checks, runs });
         } catch (error) {
             return failure(error);
         }

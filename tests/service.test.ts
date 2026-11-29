@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ReviewService } from '../src/daemon/service.js';
 import { Store } from '../src/daemon/store.js';
-import { parseUnifiedDiff } from '../src/core/diff.js';
+import { diffFileSizes, parseUnifiedDiff } from '../src/core/diff.js';
+import { partitionShards } from '../src/core/shard.js';
 import { VERSION } from '../src/version.js';
 import type { CreateThreadInput, Provider, ReviewListItem, SubmitReviewInput, UploadInput } from '../src/providers/provider.js';
 import type { DiffFile, Note, Reaction, ReviewInfo, ReviewRef, Thread } from '../src/core/types.js';
@@ -193,6 +194,7 @@ class FakeProvider implements Provider {
 }
 
 let root: string;
+let store: Store;
 let service: ReviewService;
 let provider: FakeProvider;
 
@@ -212,7 +214,7 @@ rules:
       docs: [docs/Styleguide.md#Нейминг]
 `,
     );
-    const store = new Store(':memory:');
+    store = new Store(':memory:');
     service = new ReviewService({
         store,
         providerFactory: async (ref) => {
@@ -603,6 +605,164 @@ rules: { sources: [AGENTS.md] }
         expect(rules.markdown).not.toContain('Нет.');
         expect(rules.checks).toEqual([]);
         expect(rules.language).toBe('en');
+    });
+
+    it('scopes rules to the shard files', async () => {
+        await writeFile(
+            path.join(root, '.revdeck.yml'),
+            `version: 1
+provider: { type: gitlab }
+rules:
+  map:
+    - match: "src/app.ts"
+      docs: [docs/Styleguide.md#Нейминг]
+    - match: "src/util.ts"
+      docs: [AGENTS.md]
+`,
+        );
+        const review = await open();
+        const buckets = partitionShards(diffFileSizes(parseUnifiedDiff(PATCH)), 2);
+        const utilShard = buckets.findIndex((bucket) => bucket.some((file) => file.path === 'src/util.ts'));
+        expect(utilShard).toBeGreaterThanOrEqual(0);
+        const scoped = await service.rules(review.id, { index: utilShard + 1, count: 2 });
+        expect(scoped.markdown).toContain('Общие правила');
+        expect(scoped.markdown).not.toContain('Правило нейминга');
+        const full = await service.rules(review.id);
+        expect(full.markdown).toContain('Правило нейминга');
+    });
+
+    it('stores executed checks as evidence and keeps the latest run per check', async () => {
+        await writeFile(
+            path.join(root, '.revdeck.yml'),
+            `version: 1
+provider: { type: gitlab }
+rules: { sources: [AGENTS.md] }
+checks:
+  - id: ok
+    name: OK
+    argv: [node, -e, "process.exit(0)"]
+  - id: bad
+    name: Bad
+    argv: [node, -e, "process.exit(2)"]
+`,
+        );
+        const review = await open();
+        const results = await service.runChecks(review.id, { allowRun: true });
+        expect(results.map((item) => item.status).sort()).toEqual(['failed', 'passed']);
+        const runs = service.checkRuns(review.id);
+        expect(runs).toHaveLength(2);
+        // commit измеряется в рабочей копии; временный каталог без git даёт пустой SHA.
+        expect(runs.find((run) => run.checkId === 'ok')).toMatchObject({ status: 'passed', exitCode: 0, commitSha: '' });
+        expect(runs.find((run) => run.checkId === 'bad')).toMatchObject({ status: 'failed', exitCode: 2 });
+        expect((await service.rules(review.id)).runs).toHaveLength(2);
+
+        // Неподтверждённый запуск не становится доказательством.
+        await service.runChecks(review.id, { allowRun: false });
+        expect(service.checkRuns(review.id)).toHaveLength(2);
+
+        // Повторный запуск обновляет последний прогон, а не добавляет третий.
+        await service.runChecks(review.id, { allowRun: true });
+        expect(service.checkRuns(review.id)).toHaveLength(2);
+    });
+
+    it('records the measured working-copy HEAD, not the review snapshot head', async () => {
+        await writeFile(
+            path.join(root, '.revdeck.yml'),
+            `version: 1
+provider: { type: gitlab }
+rules: { sources: [AGENTS.md] }
+checks:
+  - id: ok
+    name: OK
+    argv: [node, -e, "process.exit(0)"]
+`,
+        );
+        const { run } = await import('../src/core/exec.js');
+        const { headSha } = await import('../src/core/git.js');
+        await run('git', ['init', '-q'], { cwd: root });
+        await run('git', ['add', '-A'], { cwd: root });
+        await run('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: root });
+        const head = await headSha(root);
+        expect(head).toMatch(/^[0-9a-f]{40}$/);
+        const review = await open();
+        await service.runChecks(review.id, { allowRun: true });
+        const run_ = service.checkRuns(review.id)[0]!;
+        expect(run_.commitSha).toBe(head);
+        // Снимок ревью смотрит на другой коммит — прогон не может считаться актуальным.
+        expect(run_.commitSha).not.toBe('b'.repeat(40));
+    });
+
+    it('records a failed spawn as error, not as a failed check', async () => {
+        await writeFile(
+            path.join(root, '.revdeck.yml'),
+            `version: 1
+provider: { type: gitlab }
+rules: { sources: [AGENTS.md] }
+checks:
+  - id: missing
+    name: Missing
+    argv: [revdeck-command-that-does-not-exist]
+`,
+        );
+        const review = await open();
+        const results = await service.runChecks(review.id, { allowRun: true });
+        expect(results[0]).toMatchObject({ status: 'error', exitCode: null });
+        // Команда не выполнялась — доказательством быть не может.
+        expect(service.checkRuns(review.id)).toHaveLength(0);
+    });
+
+    it('rejects an out-of-range shard instead of silently returning all rules', async () => {
+        const review = await open();
+        await expect(service.rules(review.id, { index: 1, count: 999 })).rejects.toThrow(/шард/);
+        await expect(service.rules(review.id, { index: 0, count: 1 })).rejects.toThrow(/шард/);
+    });
+
+    it('builds review evidence from the snapshot and events', async () => {
+        await writeFile(
+            path.join(root, '.revdeck.yml'),
+            `version: 1
+provider: { type: gitlab }
+rules: { sources: [AGENTS.md] }
+checks:
+  - id: ok
+    name: OK
+    argv: [node, -e, "process.exit(0)"]
+  - id: bad
+    name: Bad
+    argv: [node, -e, "process.exit(2)"]
+`,
+        );
+        const review = await open();
+        await service.runChecks(review.id, { allowRun: true });
+        const evidence = await service.evidence(review.id);
+        expect(evidence.review.headSha).toBe('b'.repeat(40));
+        expect(evidence.rules.documents.length).toBeGreaterThan(0);
+        expect(evidence.rules.documents[0]!.hash).toMatch(/^[0-9a-f]{16}$/);
+        expect(evidence.checks.planned.map((check) => check.id).sort()).toEqual(['bad', 'ok']);
+        expect(evidence.checks.runs).toHaveLength(2);
+        expect(evidence.decisions).toEqual({ accepted: 0, rejected: 0, discussed: 0, pending: 0 });
+        expect(evidence.timeline.some((event) => event.type === 'checks.run')).toBe(true);
+        // Паспорту нужен свежий хвост событий, а не первые 200 строк журнала.
+        const latest = store.recentEvents(review.id, 1);
+        expect(latest).toHaveLength(1);
+        expect(latest[0]!.type).toBe('checks.run');
+    });
+
+    it('keeps only the last 200 events in the evidence timeline', async () => {
+        const review = await open();
+        for (let index = 0; index < 205; index++) {
+            store.recordEvent({
+                at: new Date(2026, 0, 1, 0, 0, index).toISOString(),
+                reviewId: review.id,
+                actor: 'system',
+                type: `test.event.${index}`,
+                payload: null,
+            });
+        }
+        const evidence = await service.evidence(review.id);
+        expect(evidence.timeline).toHaveLength(200);
+        expect(evidence.timeline.at(-1)?.type).toBe('test.event.204');
+        expect(evidence.timeline[0]?.type).not.toBe('review.opened');
     });
 
     it('removes a review from the local list without touching the platform', async () => {

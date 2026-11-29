@@ -374,6 +374,25 @@ export interface CheckResult {
     status: 'passed' | 'failed' | 'error' | 'skipped';
     output: string;
     durationMs: number;
+    /** Код выхода процесса; null — проверка не запускалась. */
+    exitCode?: number | null;
+}
+
+/**
+ * Артефакт проверки: что именно запускалось, с каким результатом и на каком
+ * коммите. Нужен, чтобы `coverage` агента опирался на факт, а не на слова.
+ */
+export interface CheckRun {
+    reviewId: string;
+    checkId: string;
+    name: string;
+    argv: string[];
+    status: CheckResult['status'];
+    exitCode: number | null;
+    output: string;
+    commitSha: string;
+    startedAt: string;
+    durationMs: number;
 }
 
 export interface EffectiveRules {

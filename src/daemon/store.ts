@@ -5,6 +5,7 @@ import type { ReviewConfig } from '../core/config.js';
 import type {
     Decision,
     AgentMessage,
+    CheckRun,
     DiffFile,
     ReviewEvent,
     Finding,
@@ -319,6 +320,20 @@ export class Store {
                 used_at TEXT,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS check_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+                check_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                argv_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                exit_code INTEGER,
+                output TEXT NOT NULL,
+                commit_sha TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS check_runs_review ON check_runs(review_id, started_at);
             CREATE TABLE IF NOT EXISTS audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 at TEXT NOT NULL,
@@ -1208,6 +1223,59 @@ export class Store {
             );
     }
 
+    // --- checks ---
+
+    saveCheckRuns(id: string, runs: CheckRun[]): void {
+        const insert = this.db.prepare(
+            `INSERT INTO check_runs (review_id, check_id, name, argv_json, status, exit_code, output, commit_sha, started_at, duration_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        this.transaction(() => {
+            for (const run of runs) {
+                insert.run(
+                    id,
+                    run.checkId,
+                    run.name,
+                    JSON.stringify(run.argv),
+                    run.status,
+                    run.exitCode ?? null,
+                    run.output,
+                    run.commitSha,
+                    run.startedAt,
+                    run.durationMs,
+                );
+            }
+        });
+    }
+
+    /** Последний запуск по каждой проверке: история хранится, но контексту нужен актуальный. */
+    latestCheckRuns(id: string): CheckRun[] {
+        const rows = this.db
+            .prepare('SELECT * FROM check_runs WHERE review_id = ? ORDER BY started_at DESC, id DESC')
+            .all(id) as Row[];
+        const seen = new Set<string>();
+        const runs: CheckRun[] = [];
+        for (const row of rows) {
+            const checkId = text(row, 'check_id');
+            if (seen.has(checkId)) continue;
+            seen.add(checkId);
+            const exitCode = row.exit_code;
+            runs.push({
+                reviewId: id,
+                checkId,
+                name: text(row, 'name'),
+                argv: json<string[]>(row, 'argv_json', []),
+                status: text(row, 'status') as CheckRun['status'],
+                exitCode: exitCode === null || exitCode === undefined ? null : Number(exitCode),
+                output: text(row, 'output'),
+                commitSha: text(row, 'commit_sha'),
+                startedAt: text(row, 'started_at'),
+                durationMs: Number(row.duration_ms),
+            });
+        }
+        return runs;
+    }
+
     // --- notes ---
 
     listNotes(id: string): LineNote[] {
@@ -1357,6 +1425,29 @@ export class Store {
             );
     }
 
+    private eventFromRow(row: Row): ReviewEvent {
+        return {
+            id: Number(row.id),
+            at: text(row, 'at'),
+            reviewId: row.review_id ? String(row.review_id) : null,
+            actor: text(row, 'actor') as ReviewEvent['actor'],
+            type: text(row, 'type'),
+            ...(row.finding_id ? { findingId: String(row.finding_id) } : {}),
+            ...(row.thread_id ? { threadId: String(row.thread_id) } : {}),
+            ...(row.rule_ref ? { ruleRef: String(row.rule_ref) } : {}),
+            ...(row.commit_sha ? { commitSha: String(row.commit_sha) } : {}),
+            payload: json<unknown>(row, 'payload_json', null),
+        };
+    }
+
+    /** Последние события в хронологическом порядке: паспорту ревью нужен свежий хвост. */
+    recentEvents(reviewId: string, limit = 200): ReviewEvent[] {
+        const rows = this.db
+            .prepare('SELECT * FROM review_events WHERE review_id = ? ORDER BY id DESC LIMIT ?')
+            .all(reviewId, limit) as Row[];
+        return rows.reverse().map((row) => this.eventFromRow(row));
+    }
+
     listEvents(reviewId: string, from?: string, to?: string, limit = 5000): ReviewEvent[] {
         const clauses = ['review_id = ?'];
         const params: (string | number)[] = [reviewId];
@@ -1372,18 +1463,7 @@ export class Store {
         const rows = this.db
             .prepare(`SELECT * FROM review_events WHERE ${clauses.join(' AND ')} ORDER BY id ASC LIMIT ?`)
             .all(...params) as Row[];
-        return rows.map((row) => ({
-            id: Number(row.id),
-            at: text(row, 'at'),
-            reviewId: row.review_id ? String(row.review_id) : null,
-            actor: text(row, 'actor') as ReviewEvent['actor'],
-            type: text(row, 'type'),
-            ...(row.finding_id ? { findingId: String(row.finding_id) } : {}),
-            ...(row.thread_id ? { threadId: String(row.thread_id) } : {}),
-            ...(row.rule_ref ? { ruleRef: String(row.rule_ref) } : {}),
-            ...(row.commit_sha ? { commitSha: String(row.commit_sha) } : {}),
-            payload: json<unknown>(row, 'payload_json', null),
-        }));
+        return rows.map((row) => this.eventFromRow(row));
     }
 
     // --- audit ---

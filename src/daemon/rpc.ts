@@ -46,6 +46,15 @@ function assertAgentFeatureNote(service: ReviewService, featureId: string, noteI
     }
 }
 
+/** Необязательный шард i/N: правила строятся только по файлам этого шарда. */
+function parseShard(value: unknown): { index: number; count: number } | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'object') throw new Error('shard must be an object with index and count');
+    const item = value as { index?: unknown; count?: unknown };
+    if (!Number.isInteger(item.index) || !Number.isInteger(item.count)) throw new Error('shard must be integers i/N');
+    return { index: item.index as number, count: item.count as number };
+}
+
 export async function dispatch(
     service: ReviewService,
     method: string,
@@ -349,7 +358,11 @@ export async function dispatch(
         case 'publish.commit':
             return { result: await service.publish(String(params.review ?? ''), String(params.approvalId ?? '')) };
         case 'rules.get':
-            return { rules: await service.rules(String(params.review ?? '')) };
+            return { rules: await service.rules(String(params.review ?? ''), parseShard(params.shard)) };
+        case 'checks.list':
+            return { runs: service.checkRuns(String(params.review ?? '')) };
+        case 'evidence.get':
+            return { evidence: await service.evidence(String(params.review ?? '')) };
         case 'checks.run':
             return {
                 results: await service.runChecks(String(params.review ?? ''), {
