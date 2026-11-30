@@ -169,6 +169,9 @@ documents declared in `context.sources` of each repository (`context.maxBytes` c
   one-entry parsed-snapshot cache and one snippet index per view keep large reviews cheap.
 - SSE heartbeats gate the polling fallback; review/feature/project events reload only their scope, and
   unchanged lists are not reassigned in the UI.
+- Idle browser connections stay open for 65 seconds, and a request that fails on the network is retried
+  or probed against `/api/health` before the UI treats the daemon as lost: a keep-alive socket the
+  server closed must not look like an outage.
 - Threads and findings use a measured, page-windowed virtual list in the UI; only visible pages are in
   the DOM, while focus, editors and deep links stay pinned.
 - Snippets for threads and findings are computed on the server and size-limited.

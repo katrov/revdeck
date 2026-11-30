@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { createFeature, getReviews } from '../lib/api';
-    import { loadFeature, loadFeatures } from '../lib/state.svelte';
+    import { errorText, loadFeature, loadFeatures } from '../lib/state.svelte';
     import type { ReviewListItem } from '../lib/types';
     import { t } from '../lib/i18n.svelte';
     import ReviewPicker from './ReviewPicker.svelte';
@@ -22,7 +22,7 @@
                 reviews = result.reviews;
             })
             .catch((cause) => {
-                error = cause instanceof Error ? cause.message : String(cause);
+                error = errorText(cause);
             });
     });
 
@@ -42,7 +42,7 @@
             await loadFeature(feature.id);
             onclose();
         } catch (cause) {
-            error = cause instanceof Error ? cause.message : String(cause);
+            error = errorText(cause);
         } finally {
             saving = false;
         }

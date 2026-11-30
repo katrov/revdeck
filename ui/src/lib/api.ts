@@ -1,3 +1,5 @@
+import { DaemonUnavailableError, requestWithRecovery, TransientNetworkError } from './daemon-request';
+
 export class ApiError extends Error {
     constructor(
         message: string,
@@ -8,13 +10,9 @@ export class ApiError extends Error {
     }
 }
 
-/** Сеть недоступна: демон остановлен, перезапускается или сменил порт. */
-export class DaemonUnavailableError extends Error {
-    constructor() {
-        super('revdeck daemon is unreachable');
-        this.name = 'DaemonUnavailableError';
-    }
-}
+// Ошибки сети переезжают вместе со всей политикой повторов в daemon-request.ts,
+// реэкспорт оставляет прежние импорты из './api' рабочими.
+export { DaemonUnavailableError, TransientNetworkError };
 
 export const DAEMON_LOST_EVENT = 'revdeck:daemon-lost';
 export const SESSION_EXPIRED_EVENT = 'revdeck:session-expired';
@@ -30,19 +28,22 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
 }
 
 export async function api<T>(path: string, options: { method?: 'GET' | 'POST'; body?: unknown } = {}): Promise<T> {
+    const method = options.method ?? (options.body === undefined ? 'GET' : 'POST');
+    const init: RequestInit = {
+        method,
+        credentials: 'same-origin',
+        headers: options.body === undefined ? {} : { 'content-type': 'application/json' },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    };
     let response: Response;
     try {
-        response = await fetch(path, {
-            method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
-            credentials: 'same-origin',
-            headers: options.body === undefined ? {} : { 'content-type': 'application/json' },
-            body: options.body === undefined ? undefined : JSON.stringify(options.body),
-        });
-    } catch {
-        // fetch падает только на уровне сети: показываем страницу «демон недоступен»,
-        // а не сырое «Failed to fetch» в красной плашке.
-        signalDaemon('lost');
-        throw new DaemonUnavailableError();
+        // fetch падает только на уровне сети. Один обрыв не означает мёртвый демон:
+        // демон закрывает простаивающие соединения, и браузер может переиспользовать
+        // уже закрытый сокет. Поэтому сначала повтор/проба, и только потом экран.
+        response = await requestWithRecovery({ path, init, method, attempt: fetch });
+    } catch (error) {
+        if (error instanceof DaemonUnavailableError) signalDaemon('lost');
+        throw error;
     }
     const text = await response.text();
     let data: { ok?: boolean; error?: string } & Record<string, unknown> = {};

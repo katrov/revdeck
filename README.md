@@ -59,7 +59,9 @@ and a web UI. Platform tokens stay on the host.
   free, so the open tab keeps its origin. The tab and the login page explain what happened and offer
   `revdeck daemon start && revdeck ui --open`; the tab reconnects by itself once a fresh link is
   opened. Unsaved replies and finding comments are kept in `localStorage`; raw `Failed to fetch` and
-  401 text is no longer shown.
+  401 text is no longer shown. A single network blip does not raise the lost-connection card: idle
+  connections stay open for 65 seconds, a GET is retried on a fresh socket, and a failed request is
+  checked against `/api/health` first.
 - **Readable daemon output.** `revdeck daemon start|restart|status|stop` prints one aligned block with
   the UI link, socket, state and health. `daemon logs` renders local timestamps and supports `--follow`
   and `--json`; the log rotates at 1 MiB. `daemon start/restart` accept `--port`. Colors appear only in

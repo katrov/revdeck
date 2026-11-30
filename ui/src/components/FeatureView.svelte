@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { app, loadFeature, loadFeatureContext, loadFeatures, loadReview, notify, showFeaturesHome } from '../lib/state.svelte';
+    import { app, errorText, loadFeature, loadFeatureContext, loadFeatures, loadReview, notify, showFeaturesHome } from '../lib/state.svelte';
     import { projectColor } from '../lib/projects';
     import { addFeatureReviews, deleteFeature, removeFeatureReview, reorderFeature, updateFeature } from '../lib/api';
     import { plural, t } from '../lib/i18n.svelte';
@@ -43,7 +43,7 @@
             await addFeatureReviews(feature.id, [{ review, role }]);
             await loadFeature(feature.id, { push: false });
         } catch (cause) {
-            notify(cause instanceof Error ? cause.message : String(cause), 'error');
+            notify(errorText(cause), 'error');
         }
     }
 
@@ -56,7 +56,7 @@
             await loadFeatures();
             notify(t('Ревью убрано из фичи', 'Review removed from the feature'), 'ok');
         } catch (cause) {
-            notify(cause instanceof Error ? cause.message : String(cause), 'error');
+            notify(errorText(cause), 'error');
         }
     }
 
@@ -71,7 +71,7 @@
                 notify(t('Контекст фичи скопирован', 'Feature context copied'), 'ok');
             }
         } catch (cause) {
-            notify(cause instanceof Error ? cause.message : String(cause), 'error');
+            notify(errorText(cause), 'error');
         } finally {
             contextLoading = false;
         }
@@ -110,7 +110,7 @@
             await reorderFeature(feature.id, ids);
             await loadFeature(feature.id, { push: false });
         } catch (cause) {
-            notify(cause instanceof Error ? cause.message : String(cause), 'error');
+            notify(errorText(cause), 'error');
         }
     }
 
@@ -122,7 +122,7 @@
             await loadFeatures();
             await showFeaturesHome(false);
         } catch (cause) {
-            notify(cause instanceof Error ? cause.message : String(cause), 'error');
+            notify(errorText(cause), 'error');
         }
     }
 
@@ -135,7 +135,7 @@
             await loadFeatures();
             notify(wasArchived ? t('Фича возвращена', 'Feature reopened') : t('Фича архивирована', 'Feature archived'), 'ok');
         } catch (cause) {
-            notify(cause instanceof Error ? cause.message : String(cause), 'error');
+            notify(errorText(cause), 'error');
         }
     }
 </script>

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The UI no longer flashes the full-screen “lost connection to the daemon” card on a single network
+  blip. Idle browser connections stay open for 65 seconds instead of Node's five-second default (a
+  request could race into the socket the server was closing), an idempotent GET is retried once on a
+  fresh connection, and a request that may have reached the daemon is checked against `/api/health`
+  first. A mutation that fails this way now shows a “repeat the action” notice, and the card appears
+  only when the daemon does not answer at all.
+
 ## [0.19.0] - 2026-11-29
 
 ### Added
