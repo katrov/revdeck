@@ -769,6 +769,14 @@ export async function startHttpServer(options: HttpOptions): Promise<HttpHandle>
         }
     });
 
+    // Браузер держит простаивающие соединения в пуле заметно дольше пяти секунд,
+    // которые отведены keep-alive в Node по умолчанию. Запрос, отправленный в сокет,
+    // закрытый в ту же секунду, падает как сетевой обрыв и в UI выглядел потерей связи.
+    // Держим простаивающее соединение открытым между действиями, а headersTimeout —
+    // на секунду больше, иначе Node закроет сокет первым.
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
+
     await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
         server.listen(options.port ?? 0, host, () => resolve());

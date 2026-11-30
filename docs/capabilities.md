@@ -221,6 +221,10 @@ a permanent project link; a project appears in a feature while at least one of i
   `/api/health` answers with a fresh session. An open tab shows the same explanation as an in-app card
   instead of raw `Failed to fetch`/401 errors; it probes the daemon, listens to `online`/visibility
   changes and recovers by itself. The page follows the browser language and the system theme.
+- A single network blip is not reported as a loss: idle browser connections stay open for 65 seconds
+  (Node's five-second default let a request race into a socket the server was closing), an idempotent
+  request is retried once on a fresh connection, and a request that may have reached the daemon is
+  checked against `/api/health` first. The full-screen card needs a daemon that does not answer at all.
 - A connection loss does not lose work: replies and finding comments that did not reach the daemon are
   backed up in `localStorage` and restored (then saved) after the tab reconnects.
 - Responsive sidebar and mobile backdrop; dark/light theme via CSS variables.

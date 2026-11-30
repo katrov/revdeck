@@ -1,5 +1,6 @@
-import { ApiError, DaemonUnavailableError, DAEMON_LOST_EVENT, SESSION_EXPIRED_EVENT, getFeature, getFeatureContext, getFeatures, getFeaturesForReview, getProjects, getReactions, getReviews, getState, openPreview as openPreviewApi, refreshReview } from './api';
+import { ApiError, DaemonUnavailableError, DAEMON_LOST_EVENT, SESSION_EXPIRED_EVENT, TransientNetworkError, getFeature, getFeatureContext, getFeatures, getFeaturesForReview, getProjects, getReactions, getReviews, getState, openPreview as openPreviewApi, refreshReview } from './api';
 import type { FeatureDetail, FeatureSummary, PreviewRef, ProjectSummary, ReviewListItem, ReviewView, Tab } from './types';
+import { probeDaemonHealth } from './daemon-request';
 import { projectKeyFromReviewId } from './projects';
 import { i18n, localeTag, t } from './i18n.svelte';
 import { notifyNewThreads } from './notifications.svelte';
@@ -143,6 +144,9 @@ export function notify(text: string, kind: Toast['kind'] = 'info'): void {
 }
 
 export function errorText(error: unknown): string {
+    if (error instanceof TransientNetworkError) {
+        return t('Связь с демоном прервалась — повторите действие', 'The daemon connection dropped — repeat the action');
+    }
     return error instanceof Error ? error.message : String(error);
 }
 
@@ -191,13 +195,7 @@ export function watchDaemon(): () => void {
 }
 
 export async function probeDaemon(): Promise<'ok' | DaemonLostKind> {
-    try {
-        const response = await fetch('/api/health', { credentials: 'same-origin', cache: 'no-store' });
-        if (response.ok) return 'ok';
-        return response.status === 401 ? 'expired' : 'offline';
-    } catch {
-        return 'offline';
-    }
+    return await probeDaemonHealth();
 }
 
 /** Проверить доступ и перезагрузить вкладку, если демон снова авторизует её. */
