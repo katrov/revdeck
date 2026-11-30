@@ -28,7 +28,8 @@ If a change is intentionally undocumented, say why in the pull request.
 git clone https://github.com/katrov/revdeck.git
 cd revdeck
 npm ci
-npm run typecheck    # TypeScript 7 (server) + svelte-check (TS 6)
+npm run typecheck      # TypeScript 7 (server) + svelte-check (TS 6)
+npm run audit:effects  # Svelte effects that read the state they write
 npm test
 npm run build
 ```
@@ -90,7 +91,7 @@ overwrite files it does not own.
 ## Pull requests
 
 - One logical change per PR; include tests for behavior changes.
-- `npm run typecheck`, `npm test` and `npm run build` must pass.
+- `npm run typecheck`, `npm run audit:effects`, `npm test` and `npm run build` must pass.
 - Do not commit secrets, `.env` files, tokens, or generated `dist/` artifacts.
 - UI changes: include a screenshot and check light/dark themes.
 - Commits: imperative mood, short subject, explain the *why* in the body. Conventional Commits

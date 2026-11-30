@@ -177,6 +177,8 @@ documents declared in `context.sources` of each repository (`context.maxBytes` c
   stale responses are guarded by request counters instead. Draft restore keeps using `untrack`.
 - The API client keeps a per-path request rate and warns once in the console when one path exceeds
   30 calls per second; polling, retries and reconnect backoff stay far below that.
+- `npm run audit:effects` statically checks every `$effect` for reading state it writes, and CI fails
+  on a finding that is not in the reviewed list of converging patterns.
 - Threads and findings use a measured, page-windowed virtual list in the UI; only visible pages are in
   the DOM, while focus, editors and deep links stay pinned.
 - Snippets for threads and findings are computed on the server and size-limited.

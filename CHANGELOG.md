@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format is based on
 - The API client warns once in the console when a single path is requested more than 30 times per
   second — the signature of an effect that reads the state it writes. Recovery, retries and polling
   stay far below the threshold.
+- `npm run audit:effects` parses every `$effect` in `ui/src` and reports the ones that read state they
+  also write; the CI job fails on a finding that is not in the reviewed list. The list names each
+  known-safe pattern with the reason it converges, so a new self-invalidating effect cannot sneak in
+  again.
 
 ### Fixed
 
