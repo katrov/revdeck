@@ -27,6 +27,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # Эффект, читающий состояние, которое сам пишет, — это бесконечный цикл запросов.
+      - run: npm run audit:effects -- --ci
       - run: npm test
       - run: npm run build
       - name: Package dry run
