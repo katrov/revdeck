@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- The API client warns once in the console when a single path is requested more than 30 times per
+  second — the signature of an effect that reads the state it writes. Recovery, retries and polling
+  stay far below the threshold.
+
 ### Fixed
 
 - The review Overview no longer refetches `/api/codeowners` and `/api/readiness` in an endless loop:

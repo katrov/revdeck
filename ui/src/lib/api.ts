@@ -1,4 +1,5 @@
 import { DaemonUnavailableError, requestWithRecovery, TransientNetworkError } from './daemon-request';
+import { createRequestStormWatch, STORM_LIMIT } from './request-storm';
 
 export class ApiError extends Error {
     constructor(
@@ -14,6 +15,9 @@ export class ApiError extends Error {
 // реэкспорт оставляет прежние импорты из './api' рабочими.
 export { DaemonUnavailableError, TransientNetworkError };
 
+/** Подозрительно частые обращения к одному пути — обычно зацикленный эффект. */
+const stormWatch = createRequestStormWatch();
+
 export const DAEMON_LOST_EVENT = 'revdeck:daemon-lost';
 export const SESSION_EXPIRED_EVENT = 'revdeck:session-expired';
 
@@ -28,6 +32,11 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
 }
 
 export async function api<T>(path: string, options: { method?: 'GET' | 'POST'; body?: unknown } = {}): Promise<T> {
+    if (stormWatch.record(path)) {
+        console.warn(
+            `[revdeck] request storm on ${path}: more than ${STORM_LIMIT} requests per second — check the effect or timer that calls it`,
+        );
+    }
     const method = options.method ?? (options.body === undefined ? 'GET' : 'POST');
     const init: RequestInit = {
         method,

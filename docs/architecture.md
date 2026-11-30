@@ -175,6 +175,8 @@ documents declared in `context.sources` of each repository (`context.maxBytes` c
 - UI effects are keyed by the review id and never read the loading flag they write: an effect that
   reads its own `$state` runs again after every update and turns one fetch into an endless loop, so
   stale responses are guarded by request counters instead. Draft restore keeps using `untrack`.
+- The API client keeps a per-path request rate and warns once in the console when one path exceeds
+  30 calls per second; polling, retries and reconnect backoff stay far below that.
 - Threads and findings use a measured, page-windowed virtual list in the UI; only visible pages are in
   the DOM, while focus, editors and deep links stay pinned.
 - Snippets for threads and findings are computed on the server and size-limited.
