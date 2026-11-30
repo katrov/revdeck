@@ -24,6 +24,10 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
     let readinessLoading = $state(false);
     let codeowners = $state<CodeownersInfo | null>(null);
     let reviewedHead = $state<string | null>(null);
+    // Номера последних запросов: ответ по прошлому ревью не должен перебить текущее.
+    // Счётчики не реактивны, поэтому загрузчики ниже не зависят от своих же записей.
+    let readinessRequest = 0;
+    let codeownersRequest = 0;
 
     const newCommits = $derived(Boolean(reviewedHead && review.info.commit.head && reviewedHead !== review.info.commit.head));
     const staleFindings = $derived(review.findings.filter((finding) => finding.status === 'stale').length);
@@ -40,25 +44,30 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
         notify(t('Версия отмечена как просмотренная', 'Version marked as reviewed'), 'ok');
     }
 
-    async function loadCodeowners(): Promise<void> {
+    async function loadCodeowners(id: string): Promise<void> {
+        const request = ++codeownersRequest;
         try {
-            codeowners = (await getCodeowners(review.id)).codeowners;
+            const result = await getCodeowners(id);
+            if (request === codeownersRequest) codeowners = result.codeowners;
         } catch {
-            codeowners = null;
+            if (request === codeownersRequest) codeowners = null;
         }
     }
 
-    async function loadReadiness(force = false): Promise<void> {
-        if (readinessLoading) return;
+    async function loadReadiness(id: string, force = false): Promise<void> {
+        // Флаг loading здесь не читается намеренно: эффект, который его читает,
+        // зависит от собственной записи и запускает себя заново без остановки.
+        const request = ++readinessRequest;
         readinessLoading = true;
         try {
-            const result = await getReadiness(review.id, force);
-            readiness = result.readiness;
+            const result = await getReadiness(id, force);
+            if (request === readinessRequest) readiness = result.readiness;
         } catch {
+            if (request !== readinessRequest) return;
             // Панель готовности не должна ломать Overview; ошибка видна в самой карточке.
             readiness = { checks: [], approvals: null, errors: [t('Не удалось прочитать готовность к мержу.', 'Could not read merge readiness.')], checkedAt: new Date().toISOString() };
         } finally {
-            readinessLoading = false;
+            if (request === readinessRequest) readinessLoading = false;
         }
     }
 
@@ -110,9 +119,14 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
     });
 
     $effect(() => {
-        review.id;
-        void loadReadiness();
-        void loadCodeowners();
+        // Ключ эффекта — только ревью. Раньше здесь читался readinessLoading внутри
+        // загрузчика, и каждый ответ (флаг сбрасывался) запускал эффект заново:
+        // /api/codeowners и /api/readiness уходили в демон непрерывным потоком.
+        const id = review.id;
+        readiness = null;
+        codeowners = null;
+        void loadReadiness(id);
+        void loadCodeowners(id);
     });
 
     $effect(() => {
@@ -176,7 +190,7 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
             {readinessState === 'ready' ? t('готово', 'ready') : readinessState === 'blocked' ? t('есть блокеры', 'blocked') : t('нужно внимание', 'needs attention')}
         </span>
         <div class="grow"></div>
-        <button class="btn icon" type="button" title={t('Обновить готовность', 'Refresh readiness')} aria-label={t('Обновить готовность', 'Refresh readiness')} disabled={readinessLoading} onclick={() => void loadReadiness(true)}>↻</button>
+        <button class="btn icon" type="button" title={t('Обновить готовность', 'Refresh readiness')} aria-label={t('Обновить готовность', 'Refresh readiness')} disabled={readinessLoading} onclick={() => void loadReadiness(review.id, true)}>↻</button>
     </div>
     <div class="row readiness-chips">
         <span class="readiness-chip" class:bad={review.info.merge?.state === 'conflict'}>{t('Мерж', 'Merge')}: {mergeLabel}</span>

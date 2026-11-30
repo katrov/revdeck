@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The review Overview no longer refetches `/api/codeowners` and `/api/readiness` in an endless loop:
+  its effect read the `readinessLoading` flag it also wrote, so every response started the next
+  request (thousands per minute against the daemon and the platform). Loads are now keyed by the
+  review id and guarded by request counters: opening a review, switching reviews and “Refresh
+  readiness” send exactly one request each.
+
 ## [0.19.1] - 2026-11-30
 
 ### Fixed

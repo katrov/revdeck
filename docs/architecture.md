@@ -172,6 +172,9 @@ documents declared in `context.sources` of each repository (`context.maxBytes` c
 - Idle browser connections stay open for 65 seconds, and a request that fails on the network is retried
   or probed against `/api/health` before the UI treats the daemon as lost: a keep-alive socket the
   server closed must not look like an outage.
+- UI effects are keyed by the review id and never read the loading flag they write: an effect that
+  reads its own `$state` runs again after every update and turns one fetch into an endless loop, so
+  stale responses are guarded by request counters instead. Draft restore keeps using `untrack`.
 - Threads and findings use a measured, page-windowed virtual list in the UI; only visible pages are in
   the DOM, while focus, editors and deep links stay pinned.
 - Snippets for threads and findings are computed on the server and size-limited.
