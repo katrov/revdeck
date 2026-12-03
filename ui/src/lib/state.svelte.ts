@@ -558,6 +558,37 @@ export async function loadPreview(
     app.error = '';
     try {
         if (!app.projects.length) await loadProjects();
+        if (ref.platform === 'local') {
+            if (!ref.localId || !ref.projectKey) throw new Error(t('Некорректная ссылка на локальное ревью.', 'Invalid local review link.'));
+            const data = options.refresh ? await refreshReview(ref.localId) : await getState(ref.localId);
+            if (request !== loadRequest || epoch !== routeEpoch) return;
+            const same = app.preview && app.review?.id === data.review.id;
+            const previousFile = app.diffFile;
+            app.preview = true;
+            app.mrList = false;
+            app.settings = false;
+            app.previewRef = ref;
+            app.review = data.review;
+            app.activeProject = data.review.info.local?.projectKey ?? ref.projectKey;
+            storeProject(app.activeProject);
+            void loadReviews();
+            void loadFeatures();
+            app.projectsHome = false;
+            app.featuresHome = false;
+            app.help = false;
+            app.feature = null;
+            app.featureContext = '';
+            app.tab = options.tab && ['overview', 'threads', 'diff'].includes(options.tab) ? options.tab : 'overview';
+            if (!same) {
+                app.focus = null;
+                app.diffFocus = null;
+            }
+            app.diffFile = previousFile && data.review.files.some((file) => file.path === previousFile)
+                ? previousFile
+                : (data.review.files[0]?.path ?? null);
+            writeHash(options.push ?? false);
+            return;
+        }
         const key = `${ref.platform}:${ref.host}/${ref.project}`;
         const project = app.projects.find((item) => item.key === key);
         let remembered = '';
@@ -818,6 +849,18 @@ function decodePreviewRef(value: string): PreviewRef | null {
         const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
         const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
         const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<PreviewRef>;
+        if (parsed.platform === 'local' && typeof parsed.localId === 'string' && typeof parsed.projectKey === 'string') {
+            return {
+                platform: 'local',
+                host: typeof parsed.host === 'string' ? parsed.host : '',
+                project: typeof parsed.project === 'string' ? parsed.project : '',
+                number: 0,
+                localId: parsed.localId,
+                projectKey: parsed.projectKey,
+                branch: typeof parsed.branch === 'string' ? parsed.branch : '',
+                base: typeof parsed.base === 'string' ? parsed.base : '',
+            };
+        }
         if (
             (parsed.platform === 'gitlab' || parsed.platform === 'github') &&
             typeof parsed.host === 'string' &&

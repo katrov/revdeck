@@ -186,6 +186,8 @@ Russian READMEs live in this repository; translation fixes are welcome.
 | `revdeck review <N\|URL>` | review someone else's MR: context, rules, diff |
 | `revdeck feedback <N\|URL>` | work through findings on your own MR: threads, fixes, replies |
 | `revdeck open <N\|URL>` | load a review without a scenario; suggests review or feedback |
+| `revdeck review --local [--base <ref>]` | review the current branch against its base, without an MR |
+| `revdeck report --local [--out <file>] [--ui]` | markdown report for a local review plus a UI link |
 | `revdeck context <N> [--scenario review\|feedback]` | agent context: rules, files, threads, findings |
 | `revdeck diff <N> [--file]` | files and hunks |
 | `revdeck threads <N>` | discussions |
@@ -321,6 +323,29 @@ the MR belongs to you (`your MR` / `someone else's MR`), so `open` can suggest t
 the platform user is known. The scenario is client-side: it is not stored in the review, the daemon or
 the database. Existing projects get the new router by rerunning `revdeck init`; a command file you have
 customized is left alone.
+
+## Reviewing your branch without an MR
+
+`revdeck review --local [--base <ref>]` reviews the current branch against its base. No platform, MR
+number or token is needed: the source is `git diff base...HEAD`.
+
+- The base is `--base` → `provider.base` → `origin/HEAD` → `develop`/`main`/`master`. The
+  comparison is always three-dot, i.e. from the merge-base, so commits that are not on your branch
+  never leak into the diff.
+- The working copy may be dirty: uncommitted changes are not part of the diff, but the context and the
+  report say how many files there are.
+- The agent context is the same: rules for changed paths, shards, roles, risk. Platform threads,
+  reactions, checks, approvals and merge status are absent — this is a local diff.
+- The local review id is printed after the context and is stable per branch, so findings and the
+  summary go through the usual commands: `revdeck findings <id> set --file f.json`,
+  `revdeck summary <id> --file s.json`. In MCP, `revdeck_local` opens the snapshot and
+  `revdeck_context` works on it as usual.
+- `revdeck report --review <id>` or `revdeck report --local` renders a markdown report (by default
+  `.revdeck/review-<branch>-<date>.md`); `--ui` opens the same snapshot in the UI.
+
+A local review lives in daemon memory: it never reaches the database or the review list, and the UI
+link works for an hour or until a restart. There is no platform publishing — the markdown report is
+the only artifact.
 
 ## Multi-agent review
 

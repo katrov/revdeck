@@ -67,7 +67,7 @@
                     );
                 },
             });
-            list.push({ id: 'platform', label: t('Открыть в платформе', 'Open in platform'), hint: '↗', run: () => window.open(review.info.webUrl, '_blank', 'noopener') });
+            if (review.info.webUrl) list.push({ id: 'platform', label: t('Открыть в платформе', 'Open in platform'), hint: '↗', run: () => window.open(review.info.webUrl, '_blank', 'noopener') });
             list.push({ id: 'copy-link', label: t('Скопировать ссылку на ревью', 'Copy review link'), hint: '⌘L', run: () => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}${location.hash}`).then(() => notify(t('Ссылка скопирована', 'Link copied'), 'ok'), () => notify(t('Не удалось скопировать', 'Could not copy'), 'error')) });
         }
         for (const item of app.reviews) {

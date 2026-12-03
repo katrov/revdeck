@@ -150,6 +150,25 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
     }
 </script>
 
+{#if review.info.local}
+    <section class="card">
+        <div class="card-head">
+            <div class="card-title">{t('Локальный diff', 'Local diff')}</div>
+            <span class="badge">{t('без платформы', 'no platform')}</span>
+        </div>
+        <p class="muted small" style="margin: 6px 0 0">
+            {t('Ветка', 'Branch')} <code>{review.info.local.branch}</code> → <code>{review.info.local.base}</code>
+            · {t('снимок', 'snapshot')} <code>{review.info.commit.base.slice(0, 8)}</code> → <code>{review.info.commit.head.slice(0, 8)}</code>
+            {#if review.info.local.dirty > 0}
+                · {t(`${review.info.local.dirty} файлов с незакоммиченными изменениями не входят в diff`, `${review.info.local.dirty} files with uncommitted changes are not part of the diff`)}
+            {/if}
+        </p>
+        <p class="muted small" style="margin: 6px 0 0">
+            {t('Треды, реакции, checks и approvals недоступны; замечания не публикуются. Артефакт — markdown-отчёт.', 'Threads, reactions, checks and approvals are unavailable; findings are not published. The artifact is the markdown report.')}
+        </p>
+    </section>
+{/if}
+
 {#if review.errors.length}
     <div class="alert">
         <strong>{t('Предупреждения', 'Warnings')}</strong>
@@ -163,7 +182,7 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
 
 <section class="card">
     <div class="card-head">
-        <div class="card-title">{t('Описание MR/PR', 'MR/PR description')}</div>
+        <div class="card-title">{review.info.local ? t('Ветка и коммиты', 'Branch and commits') : t('Описание MR/PR', 'MR/PR description')}</div>
     </div>
     {#if review.info.description.trim()}
         <div class="md" style="margin-top: 6px"><Markdown source={review.info.description} /></div>
@@ -183,6 +202,7 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
     {/if}
 </div>
 
+{#if !review.info.local}
 <section class="card">
     <div class="card-head">
         <div class="card-title">{t('Готовность к мержу', 'Merge readiness')}</div>
@@ -224,6 +244,7 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
         <p class="muted small" style="margin: 6px 0 0">{error}</p>
     {/each}
 </section>
+{/if}
 
 {#if newCommits && !app.preview}
     <div class="alert update-note">

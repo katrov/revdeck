@@ -63,6 +63,12 @@ agent (MCP/CLI) ──▶ revdeck daemon ──glab/gh──▶ GitLab/GitHub
 `rules.get` path. The scenario is a client-side context option: it shapes the agent instructions but
 is not stored in the review, the daemon or the database.
 
+A local review (`reviews.openLocal`) bypasses the platform: the daemon runs `git diff base...HEAD`,
+builds the same `Review`/`ReviewView`, but keeps the snapshot, findings and summary in memory — there
+is no table for it. Threads, reactions, checks, approvals, version history and publishing are not
+available; full file content and CODEOWNERS come from git. `revdeck report --local` renders markdown
+from that same view, and `--ui` returns a read-only preview link in the UI.
+
 ## Data model
 
 - `Project` — a repository: `key = platform:host/project` (normalized for comparison), display values,
@@ -74,6 +80,8 @@ is not stored in the review, the daemon or the database.
   refers to the new file.
 - `previews` — in-memory, TTL-limited snapshots for read-only MR/PR viewing; they reuse provider
   `info`/`diff`/`threads` and never enter SQLite or the review list.
+- `locals` — in-memory local branch reviews: a stable `local-…` id, findings, decisions and summary;
+  the snapshot survives re-runs and refreshes but not a daemon restart.
 - `review_events` — append-only quality log (actor, type, finding/thread/rule, payload); metrics read
   it instead of relying on the current snapshot.
 - Review evidence (`revdeck evidence`) is derived on request from the snapshot, the rule excerpts and

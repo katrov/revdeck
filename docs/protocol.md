@@ -69,6 +69,7 @@ bridge is authorized by transport capability: `agent` may read and draft, but hu
 | `features.context` | `feature`, `maxBytes?` | combined brief + review context |
 | `reviews.remoteList` | `root`, `scope`, `limit` | open reviews from the platform |
 | `reviews.open` | `root`, `input`/`platform`/`project`/`host`/`branch` | review snapshot |
+| `reviews.openLocal` | `root`, `base?` | branch-against-base snapshot; in daemon memory, not stored in the database |
 | `reviews.refresh` | `review` | refreshed snapshot |
 | `reviews.remove` | `review` | remove the review from the local list (not the platform) |
 | `reviews.get` | `review`, `refresh?` | snapshot (without the full diff) |

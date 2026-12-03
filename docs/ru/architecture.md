@@ -63,6 +63,12 @@ agent (MCP/CLI) ──▶ revdeck daemon ──glab/gh──▶ GitLab/GitHub
 `rules.get`. Сценарий — клиентская опция контекста: она задаёт инструкции агенту, но не сохраняется в
 ревью, демоне или базе.
 
+Локальное ревью (`reviews.openLocal`) идёт мимо платформы: демон берёт `git diff base...HEAD`, строит
+тот же `Review`/`ReviewView`, но держит снимок, замечания и выжимку в памяти — отдельной таблицы нет.
+Для него недоступны треды, реакции, checks, approvals, история версий и публикация; полные файлы и
+CODEOWNERS читаются из git. `revdeck report --local` рендерит markdown из того же view, а `--ui`
+отдаёт ссылку на read-only превью в интерфейсе.
+
 ## Модель данных
 
 - `Project` — репозиторий: `key = platform:host/project` (нормализован для сравнения), отображаемые
@@ -74,6 +80,8 @@ agent (MCP/CLI) ──▶ revdeck daemon ──glab/gh──▶ GitLab/GitHub
   новому файлу.
 - `previews` — in-memory снимки с TTL для просмотра MR/PR; используют `info`/`diff`/`threads`
   провайдера и не попадают в SQLite или список ревью.
+- `locals` — in-memory локальные ревью ветки против базы: стабильный `local-…` id, findings, решения и
+  выжимка; снимок переживает повторный запуск и refresh, но исчезает при рестарте демона.
 - `review_events` — append-only журнал качества (актор, тип, finding/thread/rule, payload); метрики
   читают его, а не только текущий снимок.
 - Паспорт ревью (`revdeck evidence`) собирается по запросу из снимка, выдержек правил и журнала

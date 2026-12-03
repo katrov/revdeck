@@ -231,6 +231,14 @@ export async function dispatch(
             });
             return { review: service.getView(review.id), reviews: service.listReviews() };
         }
+        case 'reviews.openLocal': {
+            const root = String(params.root ?? '');
+            if (!root) throw new MrReviewError('нужен root рабочей копии');
+            const review = await service.openLocal(root, {
+                ...(typeof params.base === 'string' && params.base.trim() ? { base: params.base.trim() } : {}),
+            });
+            return { review: service.getView(review.id) };
+        }
         case 'reviews.refresh': {
             const review = await service.refreshReview(String(params.review ?? ''), policy.name);
             return { review: service.getView(review.id), reviews: service.listReviews() };

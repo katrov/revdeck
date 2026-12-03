@@ -34,10 +34,13 @@ candidate (`Rules.md`).
 
 ## Local branch without a platform
 
-1. `git log --oneline <base>..HEAD` and `git diff <base>...HEAD` — the default base comes from
-   `.revdeck.yml` (`provider.base`) or `develop`/`main`.
-2. Paste the diff into the chat, or use `revdeck context` with a number if the review exists on the
-   platform.
+1. `revdeck review --local [--base <ref>]` — context for the current branch against its base:
+   `--base` → `provider.base` → `origin/HEAD` → `develop`/`main`/`master`. The comparison is
+   three-dot (from the merge-base), and uncommitted changes are not part of the diff. In MCP use
+   `revdeck_local`, then the usual `revdeck_context` with the id from the response.
+2. If the working copy has uncommitted changes, say so and do not claim there are no findings.
+3. There are no threads, checks or merge status: this is a local diff. Write findings and the summary
+   under the branch id; the human builds the report: `revdeck report --review <id>`, `--ui` for the UI.
 
 ## Environment constraints
 
