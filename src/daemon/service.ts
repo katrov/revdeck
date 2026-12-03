@@ -8,10 +8,10 @@ import { messageOf, MrReviewError } from '../core/errors.js';
 import { findRepoRoot, findConfigFile } from '../core/paths.js';
 import { loadConfig, readConfigFile, readConfigPrefix } from '../core/config.js';
 import { assertSafeDocument } from '../core/doc-policy.js';
-import { gitRemote, headSha } from '../core/git.js';
+import { gitRemote, headSha, localBase, localDiff, gitAuthor, gitLog } from '../core/git.js';
 import { buildEffectiveRules, renderRules } from '../core/rules.js';
 import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, type ResolvedReviewRole } from '../core/review-roles.js';
-import { diffFileSizes, diffStats, changedPaths, findNewLine, linePosition, snippetAround } from '../core/diff.js';
+import { diffFileSizes, diffStats, changedPaths, findNewLine, linePosition, parseUnifiedDiff, snippetAround } from '../core/diff.js';
 import { computeGroups } from '../core/groups.js';
 import { MAX_SHARDS, shardPaths } from '../core/shard.js';
 import { documentHash, type EvidenceDocument, type EvidencePayload } from '../core/evidence.js';
@@ -26,6 +26,7 @@ import { plural, resolveOutputLanguage, tr } from '../core/locale.js';
 import type { Locale } from '../core/locale.js';
 import { reviewId as makeReviewId } from '../core/refs.js';
 import { projectKey } from '../core/projects.js';
+import { buildLocalInfo, localReviewId } from '../core/local.js';
 import { REACTIONS } from '../core/types.js';
 import type { ReviewConfig } from '../core/config.js';
 import type {
@@ -66,6 +67,19 @@ import { toReviewView, type ReviewView } from './view.js';
 import { UpdateChecker, type UpdateInfo } from './update.js';
 import { renderContext, type RulesPayload } from '../context.js';
 import { openApiPathRegExp, parseOpenApi, renderOpenApiSummary } from '../core/openapi.js';
+
+/**
+ * Локальное ревью живёт только в памяти демона: это шот «ветка против базы»,
+ * а не запись в базе. Снимок привязан к коммитам, ветка — к идентификатору.
+ */
+interface LocalState {
+    review: Review;
+    root: string;
+    base: string;
+    config: ReviewConfig;
+    configPath: string | null;
+    at: number;
+}
 
 export interface ServiceOptions {
     store: Store;
@@ -195,6 +209,8 @@ export class ReviewService {
     /** Полные файлы для раскрытия diff; ключ включает head/base, коммит и путь. */
     private readonly fileContentCache = new Map<string, { value: ReviewFileContent; at: number }>();
     private readonly readinessCache = new Map<string, { value: ReviewReadiness; at: number }>();
+    /** Локальные ревью без платформы: не попадают в SQLite и список ревью. */
+    private readonly locals = new Map<string, LocalState>();
     private readonly codeownersCache = new Map<string, { value: CodeownersInfo; at: number }>();
 
     constructor(options: ServiceOptions) {
@@ -256,7 +272,102 @@ export class ReviewService {
         return this.getReview(id);
     }
 
+    /**
+     * Локальное ревью «ветка против базы»: diff из рабочей копии, без платформы.
+     * Снимок живёт в памяти и не попадает в SQLite; id стабилен для ветки, так что
+     * повторный запуск обновляет тот же снимок и сохраняет findings/выжимку.
+     */
+    async openLocal(rootInput: string, options: { base?: string } = {}): Promise<Review> {
+        const root = findRepoRoot(rootInput);
+        const loaded = await loadConfig(root);
+        const context = await projectContext(root, loaded.config);
+        const key = projectKey(context);
+        this.store.registerProject(context, root, this.now().toISOString());
+        const resolved = await localBase(root, options.base, loaded.config.provider.base);
+        const patch = await localDiff(root, resolved.base);
+        let diff: DiffFile[];
+        try {
+            diff = parseUnifiedDiff(patch);
+        } catch (error) {
+            throw new Error(tr(`не удалось разобрать diff: ${messageOf(error)}`, `could not parse the diff: ${messageOf(error)}`));
+        }
+        if (!diff.length) {
+            throw new Error(
+                tr(
+                    `нет изменений относительно ${resolved.base}: ветка ${resolved.branch} совпадает с базой`,
+                    `no changes against ${resolved.base}: branch ${resolved.branch} matches the base`,
+                ),
+            );
+        }
+        const id = localReviewId(key, root, resolved.branch);
+        const previous = this.locals.get(id)?.review;
+        const commits = await gitLog(root, `${resolved.baseSha}..${resolved.headSha}`);
+        const info = buildLocalInfo({
+            ref: context,
+            projectKey: key,
+            root,
+            branch: resolved.branch,
+            detached: resolved.detached,
+            base: resolved.base,
+            baseSha: resolved.baseSha,
+            headSha: resolved.headSha,
+            dirty: resolved.dirty,
+            author: (await gitAuthor(root)) || tr('локальный пользователь', 'local user'),
+            title: resolved.branch,
+            commits,
+            updatedAt: this.now().toISOString(),
+        });
+        info.stats = diffStats(diff);
+        const config = loaded.config;
+        const review: Review = {
+            id,
+            info,
+            diff,
+            threads: [],
+            reactions: [],
+            groups: computeGroups(diff, config.review?.groups ?? []),
+            summary: previous?.summary ?? null,
+            findings: this.markLocalFindings(previous?.findings ?? [], diff),
+            drafts: [],
+            notes: [],
+            agentMessages: [],
+            decisions: previous?.decisions ?? {},
+            user: null,
+            syncedAt: this.now().toISOString(),
+            errors: resolved.warnings,
+            readOnly: process.env.REVDECK_READ_ONLY === '1' || config.review?.readOnly === true,
+        };
+        this.locals.set(id, {
+            review,
+            root,
+            base: resolved.base,
+            config,
+            configPath: loaded.path,
+            at: this.now().getTime(),
+        });
+        while (this.locals.size > 16) {
+            const oldest = [...this.locals.entries()].sort((left, right) => left[1].at - right[1].at)[0];
+            if (!oldest) break;
+            this.locals.delete(oldest[0]);
+        }
+        this.emit(id);
+        return review;
+    }
+
+    /** Замечание, чья строка исчезла из diff, помечается stale — как в MR-потоке. */
+    private markLocalFindings(findings: Finding[], diff: DiffFile[]): Finding[] {
+        return findings.map((finding) => {
+            if (finding.status === 'published' || finding.status === 'stale' || finding.line === null) return finding;
+            return findNewLine(diff, finding.file, finding.line) ? finding : { ...finding, status: 'stale' as const };
+        });
+    }
+
     async refreshReview(id: string, actor: ReviewEventActor = 'system'): Promise<Review> {
+        const local = this.locals.get(id);
+        if (local) {
+            await this.openLocal(local.root, { base: local.base });
+            return this.getReview(id);
+        }
         const meta = this.store.getReview(id);
         if (!meta) throw new Error(tr(`ревью ${id} не найдено: сначала откройте его`, `review ${id} not found: open it first`));
         const loaded = await loadConfig(meta.row.root).catch((error) => ({
@@ -394,6 +505,8 @@ export class ReviewService {
     }
 
     getReview(id: string): Review {
+        const local = this.locals.get(id);
+        if (local) return local.review;
         const stored = this.store.getReview(id);
         if (!stored) throw new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`));
         const { row, snapshot } = stored;
@@ -779,6 +892,10 @@ export class ReviewService {
     }
 
     removeReview(id: string): void {
+        if (this.locals.delete(id)) {
+            this.emit(id);
+            return;
+        }
         this.requireReview(id);
         const features = this.store.featuresForReview(id);
         if (features.length) {
@@ -1096,6 +1213,8 @@ export class ReviewService {
     }
 
     isStale(id: string): boolean {
+        // Локальный снимок обновляется по явной команде, фоновый sync ему не нужен.
+        if (this.locals.has(id)) return false;
         const stored = this.store.getReview(id);
         if (!stored) return true;
         return this.now().getTime() - new Date(stored.snapshot.syncedAt).getTime() > this.refreshTtlMs;
@@ -1113,6 +1232,11 @@ export class ReviewService {
     }
 
     diffFile(id: string, file: string): { path: string; status: string; binary: boolean; hunks: unknown[] } | null {
+        const local = this.locals.get(id);
+        if (local) {
+            const found = local.review.diff.find((item) => item.path === file);
+            return found ? { path: found.path, status: found.status, binary: found.binary, hunks: found.hunks } : null;
+        }
         const preview = this.previews.get(id);
         if (preview && this.now().getTime() - preview.at < 60 * 60_000) {
             const found = preview.diff.find((item) => item.path === file);
@@ -1127,6 +1251,10 @@ export class ReviewService {
 
     /** CI/approvals платформы; кешируется на минуту, чтобы Overview не дёргал API на каждый рендер. */
     async readiness(id: string, force = false): Promise<ReviewReadiness> {
+        // У локального diff нет CI/approvals платформы: «нет данных» — честный ответ.
+        if (this.locals.has(id)) {
+            return { checks: [], approvals: null, errors: [], checkedAt: this.now().toISOString() };
+        }
         const cached = this.readinessCache.get(id);
         if (!force && cached && this.now().getTime() - cached.at < 60_000) return cached.value;
         const preview = this.previews.get(id);
@@ -1163,12 +1291,13 @@ export class ReviewService {
     async codeowners(id: string, force = false): Promise<CodeownersInfo> {
         const cached = this.codeownersCache.get(id);
         if (!force && cached && this.now().getTime() - cached.at < 5 * 60_000) return cached.value;
+        const local = this.locals.get(id);
         const preview = this.previews.get(id);
-        const stored = preview ? null : this.store.getReview(id);
-        if (!preview && !stored) throw Object.assign(new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`)), { status: 404 });
-        const info = preview?.view.info ?? this.store.info(id)!;
-        const root = preview?.root ?? stored!.row.root;
-        const files = (preview?.diff ?? stored!.snapshot.diff).map((file) => file.path);
+        const stored = preview || local ? null : this.store.getReview(id);
+        if (!preview && !local && !stored) throw Object.assign(new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`)), { status: 404 });
+        const info = preview?.view.info ?? local?.review.info ?? this.store.info(id)!;
+        const root = preview?.root ?? local?.root ?? stored!.row.root;
+        const files = (preview?.diff ?? local?.review.diff ?? stored!.snapshot.diff).map((file) => file.path);
         const candidates = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS', '.gitlab/CODEOWNERS'];
         let text: string | null = null;
         let foundPath: string | null = null;
@@ -1181,7 +1310,7 @@ export class ReviewService {
                 // следующая локация
             }
         }
-        if (text === null && info.commit.head) {
+        if (text === null && info.commit.head && !local) {
             try {
                 const provider = preview ? await this.providerFactory(preview.ref, preview.root) : await this.providerFor(id);
                 for (const candidate of candidates) {
@@ -1224,13 +1353,14 @@ export class ReviewService {
     async fileContent(id: string, file: string): Promise<ReviewFileContent> {
         const cachedPreview = this.previews.get(id);
         const preview = cachedPreview && this.now().getTime() - cachedPreview.at < 60 * 60_000 ? cachedPreview : null;
-        const stored = preview ? null : this.store.getReview(id);
-        if (!preview && !stored) {
+        const local = this.locals.get(id);
+        const stored = preview || local ? null : this.store.getReview(id);
+        if (!preview && !local && !stored) {
             throw Object.assign(new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`)), { status: 404 });
         }
-        const diff = preview?.diff ?? stored!.snapshot.diff;
-        const info = preview?.view.info ?? this.store.info(id) ?? (stored ? fallbackInfo(stored.row) : null);
-        const root = preview?.root ?? stored!.row.root;
+        const diff = preview?.diff ?? local?.review.diff ?? stored!.snapshot.diff;
+        const info = preview?.view.info ?? local?.review.info ?? this.store.info(id) ?? (stored ? fallbackInfo(stored.row) : null);
+        const root = preview?.root ?? local?.root ?? stored!.row.root;
         const found = diff.find((item) => item.path === file || item.oldPath === file);
         if (!found || !info) {
             throw Object.assign(new Error(tr('файла нет в diff', 'the file is not in the diff')), { status: 404 });
@@ -1249,16 +1379,24 @@ export class ReviewService {
         if (hit && this.now().getTime() - hit.at < 10 * 60_000) return hit.value;
         let text: string;
         try {
-            const provider = preview ? await this.providerFactory(preview.ref, preview.root) : await this.providerFor(id);
-            try {
+            const readCommit = async (): Promise<string> => {
                 const result = await this.runImpl('git', ['show', `${sha}:${path}`], {
                     cwd: root,
                     timeoutMs: 30_000,
                     maxBuffer: 16 * 1024 * 1024,
                 });
-                text = result.stdout;
-            } catch {
-                text = await provider.fileContent(path, sha);
+                return result.stdout;
+            };
+            if (local) {
+                // Локальный снимок читается из git: платформенного fallback у него нет.
+                text = await readCommit();
+            } else {
+                const provider = preview ? await this.providerFactory(preview.ref, preview.root) : await this.providerFor(id);
+                try {
+                    text = await readCommit();
+                } catch {
+                    text = await provider.fileContent(path, sha);
+                }
             }
         } catch (error) {
             throw Object.assign(
@@ -1291,18 +1429,15 @@ export class ReviewService {
 
     // ---------------------------------------------------------------- summary
 
-    setSummary(id: string, input: unknown, actor: ReviewEventActor = 'system'): ReviewSummary {
-        this.requireReview(id);
-        this.assertWritable(id);
+    private normalizeSummary(input: unknown, previous: ReviewSummary | null): ReviewSummary {
         const value = (input ?? {}) as Record<string, unknown>;
-        const previous = this.store.getSummary(id);
         const list = (item: unknown, limit: number): string[] =>
             (Array.isArray(item) ? item : [])
                 .map((entry) => String(entry ?? '').trim())
                 .filter(Boolean)
                 .slice(0, limit)
                 .map((entry) => entry.slice(0, 4000));
-        const summary: ReviewSummary = {
+        return {
             title: String(value.title ?? '').slice(0, 1000),
             scope: String(value.scope ?? '').slice(0, 2000),
             summary: String(value.summary ?? '').slice(0, 20_000),
@@ -1313,6 +1448,19 @@ export class ReviewService {
             duplicates: value.duplicates === undefined ? (previous?.duplicates ?? []) : list(value.duplicates, 100),
             ruleCandidates: value.ruleCandidates === undefined ? (previous?.ruleCandidates ?? []) : list(value.ruleCandidates, 100),
         };
+    }
+
+    setSummary(id: string, input: unknown, actor: ReviewEventActor = 'system'): ReviewSummary {
+        this.requireReview(id);
+        this.assertWritable(id);
+        const local = this.locals.get(id);
+        if (local) {
+            // Выжимка локального шота живёт в памяти вместе со снимком.
+            local.review.summary = this.normalizeSummary(input, local.review.summary);
+            this.emit(id);
+            return local.review.summary;
+        }
+        const summary = this.normalizeSummary(input, this.store.getSummary(id));
         this.store.setSummary(id, summary);
         this.event(id, actor, 'summary.saved', {
             title: summary.title,
@@ -1327,13 +1475,15 @@ export class ReviewService {
         return summary;
     }
 
+
     // ---------------------------------------------------------------- findings
 
     setFindings(id: string, raw: unknown, actor: ReviewEventActor = 'system'): Finding[] {
         this.assertWritable(id);
         const review = this.getReview(id);
         if (!Array.isArray(raw)) throw new Error(tr('findings: ожидался массив', 'findings: expected an array'));
-        const existing = this.store.listFindings(id);
+        const local = this.locals.get(id);
+        const existing = local ? review.findings : this.store.listFindings(id);
         const knownIds = new Set(existing.map((finding) => finding.id));
         const knownPrints = new Set(existing.map((finding) => finding.fingerprint));
         const drafts: Parameters<typeof mergeFindings>[1] = [];
@@ -1370,7 +1520,12 @@ export class ReviewService {
             drafts.push(value);
         }
         if (errors.length) throw new Error(tr(`замечания отклонены:\n${errors.join('\n')}`, `findings rejected:\n${errors.join('\n')}`));
-        const merged = mergeFindings(this.store.listFindings(id), drafts, { now: this.now().toISOString() });
+        const merged = mergeFindings(existing, drafts, { now: this.now().toISOString() });
+        if (local) {
+            local.review.findings = merged;
+            this.emit(id);
+            return merged;
+        }
         this.store.replaceFindings(id, merged);
         this.event(id, actor, 'findings.drafted', {
             count: drafts.length,
@@ -1398,6 +1553,12 @@ export class ReviewService {
                 note: String(item.note ?? '').slice(0, 4000),
             };
         }
+        const local = this.locals.get(id);
+        if (local) {
+            local.review.decisions = { ...local.review.decisions, ...patch };
+            this.emit(id);
+            return local.review.decisions;
+        }
         this.store.setDecisions(id, patch);
         this.event(id, actor, 'decisions.saved', {
             count: Object.keys(patch).length,
@@ -1410,6 +1571,7 @@ export class ReviewService {
         this.emit(id);
         return this.store.listDecisions(id);
     }
+
 
     // ---------------------------------------------------------------- drafts
 
@@ -1986,28 +2148,31 @@ export class ReviewService {
         agents: number;
         roles: ResolvedReviewRole[];
     }> {
-        const stored = this.store.getReview(id);
-        if (!stored) throw new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`));
-        const info = this.store.info(id);
+        const local = this.locals.get(id);
+        const stored = local ? null : this.store.getReview(id);
+        if (!local && !stored) throw new Error(tr(`ревью ${id} не найдено`, `review ${id} not found`));
+        const info = local ? local.review.info : this.store.info(id);
+        const root = local ? local.root : stored!.row.root;
+        const diff = local ? local.review.diff : stored!.snapshot.diff;
         const texts = [
             info?.title ?? '',
             info?.description ?? '',
-            ...stored.snapshot.threads.flatMap((thread) => thread.notes.map((note) => note.body)),
+            ...(local ? [] : stored!.snapshot.threads.flatMap((thread) => thread.notes.map((note) => note.body))),
         ];
-        let config = stored.snapshot.config;
-        let configPath = stored.snapshot.configPath;
+        let config = local ? local.config : stored!.snapshot.config;
+        let configPath = local ? local.configPath : stored!.snapshot.configPath;
         if (!config?.rules) {
             // Снимок мог быть сделан старой версией без output/rules — перечитываем конфиг.
-            const loaded = await loadConfig(stored.row.root);
+            const loaded = await loadConfig(root);
             config = loaded.config;
             configPath = loaded.path;
         }
         const language = resolveOutputLanguage(config.output?.language ?? 'auto', texts);
         // Шард получает правила только по своим путям: бюджет уходит на его файлы,
         // а не на документы чужих шардов.
-        let files = changedPaths(stored.snapshot.diff);
+        let files = changedPaths(diff);
         if (shard) {
-            const sizes = diffFileSizes(stored.snapshot.diff);
+            const sizes = diffFileSizes(diff);
             const maxShards = Math.max(1, Math.min(MAX_SHARDS, sizes.length));
             if (!Number.isInteger(shard.index) || !Number.isInteger(shard.count) || shard.count < 1 || shard.index < 1 || shard.index > shard.count) {
                 throw new Error(tr('шард должен быть i/N, 1 ≤ i ≤ N', 'shard must be i/N with 1 <= i <= N'));
@@ -2023,7 +2188,7 @@ export class ReviewService {
             files = [...shardPaths(sizes, shard.index, shard.count)];
         }
         const effective = await buildEffectiveRules({
-            root: stored.row.root,
+            root,
             config,
             configPath,
             files,
@@ -2043,7 +2208,7 @@ export class ReviewService {
             maxBytes,
             agents,
             roles,
-            runs: this.store.latestCheckRuns(id),
+            runs: local ? [] : this.store.latestCheckRuns(id),
         };
     }
 
@@ -2334,16 +2499,19 @@ export class ReviewService {
     }
 
     private requireReview(id: string): void {
+        if (this.locals.has(id)) return;
         if (!this.store.getReview(id)) throw new Error(`ревью ${id} не найдено`);
     }
 
     changedFiles(id: string): string[] {
+        const local = this.locals.get(id);
+        if (local) return changedPaths(local.review.diff);
         const stored = this.store.getReview(id);
         return stored ? changedPaths(stored.snapshot.diff) : [];
     }
 
     diffFor(id: string): DiffFile[] {
-        return this.store.getReview(id)?.snapshot.diff ?? [];
+        return this.locals.get(id)?.review.diff ?? this.store.getReview(id)?.snapshot.diff ?? [];
     }
 
     threadSnippet(id: string, file: string, line: number | null): ReturnType<typeof snippetAround> {
@@ -2369,11 +2537,11 @@ export class ReviewService {
     }
 
     configOf(id: string): ReviewConfig | null {
-        return this.store.getReview(id)?.snapshot.config ?? null;
+        return this.locals.get(id)?.config ?? this.store.getReview(id)?.snapshot.config ?? null;
     }
 
     rootOf(id: string): string | null {
-        return this.store.getReview(id)?.row.root ?? null;
+        return this.locals.get(id)?.root ?? this.store.getReview(id)?.row.root ?? null;
     }
 }
 

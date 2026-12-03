@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { open, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import path from 'node:path';
@@ -43,6 +43,8 @@ import { runDevcontainer } from './devcontainer.js';
 import { exportReview, importReview } from './export.js';
 import { attachmentSpec, MAX_ATTACHMENT_BYTES } from '../core/attachments.js';
 import { contextPayload, renderContext } from '../context.js';
+import { renderLocalReport } from '../core/report-md.js';
+import { encodePreviewRef, localPreviewRef } from '../core/local.js';
 import type { ResolvedReviewRole } from '../core/review-roles.js';
 import { isReviewScenario, scenarioLabel, suggestedScenario, type ReviewScenario } from '../core/scenario.js';
 
@@ -69,6 +71,8 @@ const OPTIONS = {
     host: { type: 'string' },
     port: { type: 'string' },
     branch: { type: 'string' },
+    base: { type: 'string' },
+    local: { type: 'boolean', default: false },
     file: { type: 'string' },
     body: { type: 'string' },
     'body-file': { type: 'string' },
@@ -141,6 +145,8 @@ const HELP_RU = `revdeck ${VERSION} — ревью GitLab/GitHub для люде
   revdeck feature         фичи: list|create|get|add|remove|reorder|notes|note|note-delete|context|update|archive|delete
   revdeck list            ревью текущего проекта (--all — все проекты; --remote — с платформы)
   revdeck review <N>      ревью чужого MR: контекст, правила и diff
+  revdeck review --local [--base <ветка>]  ревью текущей ветки без MR
+  revdeck report --local|--review <id> [--out <файл>] [--ui]  markdown-отчёт по ревью
   revdeck feedback <N>    замечания к своему MR: треды, правки, ответы
   revdeck open <url|N...>  только открыть одно или несколько ревью
   revdeck ui [N]          ссылка на локальный интерфейс
@@ -184,6 +190,8 @@ const HELP_EN = `revdeck ${VERSION} — code review for GitLab/GitHub, for human
   revdeck feature         features: list|create|get|add|remove|reorder|notes|note|note-delete|context|update|archive|delete
   revdeck list            reviews of the current project (--all — all projects; --remote — from the platform)
   revdeck review <N>      review someone else's MR: context, rules and diff
+  revdeck review --local [--base <ref>]  review the current branch without an MR
+  revdeck report --local|--review <id> [--out <file>] [--ui]  markdown report for a review
   revdeck feedback <N>    work through feedback on your own MR: threads, fixes, replies
   revdeck open <url|N...>  only open one or more reviews
   revdeck ui [N]          link to the local UI
@@ -310,7 +318,9 @@ async function main(): Promise<void> {
         case 'context':
             return context(root, positionals[0], values);
         case 'review':
-            return context(root, positionals[0], withScenario(values, 'review'));
+            return context(root, positionals[0], withScenario(values, values.local === true ? 'feedback' : 'review'));
+        case 'report':
+            return report(root, values);
         case 'feedback':
             return context(root, positionals[0], withScenario(values, 'feedback'));
         case 'stats':
@@ -382,6 +392,10 @@ function reviewArg(values: Values, positional?: string): string | undefined {
 }
 
 async function resolveReview(client: DaemonClient, root: string, arg: string | undefined, values: Values): Promise<{ review: ReviewView; id: string }> {
+    if (arg && /^local-/.test(arg)) {
+        const result = await client.request<{ review: ReviewView }>('reviews.get', { review: arg });
+        return { review: result.review, id: result.review.id };
+    }
     if (arg && /^(gitlab|github):/.test(arg)) {
         const result = await client.request<{ review: ReviewView }>('reviews.get', { review: arg });
         return { review: result.review, id: result.review.id };
@@ -1134,7 +1148,18 @@ function withScenario(values: Values, scenario: ReviewScenario): Values {
 async function context(root: string, arg: string | undefined, values: Values): Promise<void> {
     const scenario = parseScenario(values.scenario);
     await withClient(async ({ client }) => {
-        const { review } = await resolveReview(client, root, reviewArg(values, arg), values);
+        const local = values.local === true;
+        if (local && (arg || values.review)) {
+            fail(tr('--local не сочетается с номером ревью', '--local cannot be combined with a review number'));
+        }
+        const { review } = local
+            ? await client
+                  .request<{ review: ReviewView }>('reviews.openLocal', {
+                      root: toHostRoot(root),
+                      ...(values.base ? { base: String(values.base) } : {}),
+                  })
+                  .then((result) => ({ review: result.review, id: result.review.id }))
+            : await resolveReview(client, root, reviewArg(values, arg), values);
         const shard = parseShard(values.shard as string | undefined);
         const { rules } = await client.request<{ rules: { markdown: string; configPath: string | null; warnings: string[]; checks: { id: string; name: string; argv: string[]; consent: boolean; matched: boolean }[]; language: 'ru' | 'en'; maxBytes?: number; agents: number; roles: ResolvedReviewRole[] } }>('rules.get', {
             review: review.id,
@@ -1153,7 +1178,62 @@ async function context(root: string, arg: string | undefined, values: Values): P
             ...(role ? { role } : {}),
             ...(shard ? { shard } : {}),
         }));
+        if (local) {
+            writers.err(
+                tr(
+                    `локальный diff: ${review.info.local?.branch} против ${review.info.local?.base} · id ${review.id}`,
+                    `local diff: ${review.info.local?.branch} against ${review.info.local?.base} · id ${review.id}`,
+                ),
+            );
+            writers.err(tr(`дальше: revdeck report --review ${review.id} --ui`, `next: revdeck report --review ${review.id} --ui`));
+        }
     });
+}
+
+/** Markdown-отчёт локального ревью: единственный артефакт шота. */
+async function report(root: string, values: Values): Promise<void> {
+    await withClient(async ({ client }) => {
+        let id = typeof values.review === 'string' ? values.review : '';
+        if (!id && values.local === true) {
+            const result = await client.request<{ review: ReviewView }>('reviews.openLocal', {
+                root: toHostRoot(root),
+                ...(values.base ? { base: String(values.base) } : {}),
+            });
+            id = result.review.id;
+        }
+        if (!id) {
+            fail(tr('укажите --review <id> или --local', 'pass --review <id> or --local'), tr('revdeck report --local', 'revdeck report --local'));
+        }
+        const { review } = await client.request<{ review: ReviewView }>('reviews.get', { review: id });
+        const markdown = renderLocalReport(review, { language: locale() });
+        if (values.out === '-') {
+            writers.out(markdown);
+        } else {
+            const branch = (review.info.local?.branch ?? 'diff').replace(/[^A-Za-z0-9._-]+/g, '-');
+            const fallback = path.join(root, '.revdeck', `review-${branch}-${new Date().toISOString().slice(0, 10)}.md`);
+            const target = values.out ? path.resolve(root, String(values.out)) : fallback;
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, markdown, 'utf8');
+            writers.out(tr(`отчёт: ${target}`, `report: ${target}`));
+        }
+        if (values.ui) printLocalUi(review, values, values.out === '-');
+    });
+}
+
+function printLocalUi(review: ReviewView, values: Values, toStderr = false): void {
+    const info = daemonInfoSync();
+    if (!info) return writers.err(tr('демон не запущен: revdeck daemon start', 'the daemon is not running: revdeck daemon start'));
+    if (!info.token) {
+        return writers.err(
+            tr('UI-токен доступен только на хосте: откройте отчёт на хосте', 'the UI token is available on the host only: open the report on the host'),
+        );
+    }
+    const ref = localPreviewRef(review);
+    if (!ref) return writers.err(tr('это не локальное ревью: у него нет снимка в UI', 'this is not a local review: there is no UI snapshot'));
+    const url = `${uiBaseUrl(info)}/?t=${info.token}#/view/${encodePreviewRef(ref)}/overview`;
+    // С `--out -` markdown идёт в stdout: ссылку нельзя подмешивать в pipe.
+    (toStderr ? writers.err : writers.out)(`UI: ${url}`);
+    if (values.open) openBrowser(url);
 }
 
 async function versions(arg: string | undefined, values: Values): Promise<void> {

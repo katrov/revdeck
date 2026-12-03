@@ -69,6 +69,7 @@
 | `features.context` | `feature`, `maxBytes?` | общий контекст: бриф + ревью |
 | `reviews.remoteList` | `root`, `scope`, `limit` | открытые ревью с платформы |
 | `reviews.open` | `root`, `input`/`platform`/`project`/`host`/`branch` | снимок ревью |
+| `reviews.openLocal` | `root`, `base?` | снимок ветки против базы; живёт в памяти демона, в базе не сохраняется |
 | `reviews.refresh` | `review` | обновлённый снимок |
 | `reviews.remove` | `review` | удалить ревью из локального списка (не с платформы) |
 | `reviews.get` | `review`, `refresh?` | снимок (без полного diff) |

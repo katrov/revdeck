@@ -544,17 +544,17 @@
                         >{t('Открытые MR/PR', 'Open MRs/PRs')}</button>
                     {/if}
                     <span class="sep">/</span>
-                    <span class="cur">#{review.info.ref.number}</span>
+                    <span class="cur">{review.info.local ? review.info.local.branch : `#${review.info.ref.number}`}</span>
                 </div>
                 <div class="title-row">
                     <div style="min-width: 0; flex: 1">
                         <h1>{review.info.title}</h1>
                         <div class="meta">
-                            <span>{review.info.ref.project}#{review.info.ref.number}</span>
+                            <span>{review.info.local ? `${review.info.local.branch} · ${t('база', 'base')} ${review.info.local.base}` : `${review.info.ref.project}#${review.info.ref.number}`}</span>
                             <span>{review.info.sourceBranch} → {review.info.targetBranch}</span>
                             <span>{review.info.author}</span>
                             <span>{review.info.state}{review.info.draft ? ' · draft' : ''}</span>
-                            {#if app.preview}<span class="badge">{t('просмотр', 'preview')}</span>{/if}
+                            {#if app.preview}<span class="badge">{review.info.local ? t('локально', 'local') : t('просмотр', 'preview')}</span>{/if}
                             <span>+{review.stats.additions} −{review.stats.deletions}</span>
                             {#if review.risk && !app.preview}
                                 <span class="badge" title={review.risk.reasons.join(', ')}>
@@ -598,7 +598,9 @@
                                 ? `${t('Обновить (r)', 'Refresh (r)')} · ${t('авто', 'auto')} ${autoRefresh.minutes} ${t('мин', 'min')}`
                                 : t('Обновить (r)', 'Refresh (r)')}
                         >{t('Обновить', 'Refresh')}</button>
+                        {#if review.info.webUrl}
                         <a class="btn" href={review.info.webUrl} target="_blank" rel="noreferrer noopener">{t('Открыть в платформе', 'Open in platform')}</a>
+                        {/if}
                         {#if !app.preview}
                         <button
                             class="btn primary"
@@ -617,8 +619,13 @@
             <div class="review-banners">
                 {#if app.preview}
                     <div class="alert readonly-banner">
-                        <strong>{t('Просмотр', 'Preview')}</strong>
-                        {t('Это режим просмотра MR/PR: комментарии, замечания, реакции и публикация недоступны. Чтобы работать с ревью, откройте его через «+ Открыть ревью».', 'This is an MR/PR preview: comments, findings, reactions and publishing are disabled. To work with the review, open it via “+ Open review”.')}
+                        {#if review.info.local}
+                            <strong>{t('Локально', 'Local')}</strong>
+                            {t('Это локальный diff ветки против базы: тредов, реакций, checks, approvals и публикации нет. Артефакт — markdown-отчёт: revdeck report --local.', 'This is a local branch-against-base diff: there are no threads, reactions, checks, approvals or publishing. The artifact is the markdown report: revdeck report --local.')}
+                        {:else}
+                            <strong>{t('Просмотр', 'Preview')}</strong>
+                            {t('Это режим просмотра MR/PR: комментарии, замечания, реакции и публикация недоступны. Чтобы работать с ревью, откройте его через «+ Открыть ревью».', 'This is an MR/PR preview: comments, findings, reactions and publishing are disabled. To work with the review, open it via “+ Open review”.')}
+                        {/if}
                     </div>
                 {:else if review.readOnly}
                     <div class="alert readonly-banner">

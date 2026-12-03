@@ -116,6 +116,10 @@ The core guarantees:
 - Change groups: explicit or derived by file kind/module.
 - Project checks: argv, path scoping; the agent only plans, a human runs them in the UI or host CLI with the full command shown. Every executed run is stored with the working-copy commit it ran on, exit code and redacted output, and the latest run per check reaches the agent context as evidence; spawn failures and skipped runs are not stored.
 - Read-only reviews: drafts, findings, comments, reactions, checks and publishing are disabled.
+- Local branch review without an MR: `revdeck review --local` builds a `base...HEAD` diff, serves the
+  same context and rules, and keeps findings/summary in daemon memory; it has no threads, reactions,
+  checks, approvals, version history or publishing, and `revdeck report --local` renders a markdown
+  report.
 - Export/import of the legacy file format.
 
 ## Agent interfaces

@@ -4,10 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.19.2] - 2026-11-30
+## [Unreleased]
 
 ### Added
 
+- Local branch review without an MR: `revdeck review --local [--base <ref>]` builds a `base...HEAD`
+  snapshot (merge-base, remote-tracking base preferred), serves the usual agent context and rules, and
+  keeps findings/summary in daemon memory under a stable `local-…` id. `revdeck report --local
+  [--out <file>]` renders a markdown report from the same view, `--ui` opens it as a read-only UI
+  preview, and the `revdeck_local` MCP tool opens the snapshot for agents. Threads, reactions, checks,
+  approvals, version history and publishing are not available for local reviews.
 - The API client warns once in the console when a single path is requested more than 30 times per
   second — the signature of an effect that reads the state it writes. Recovery, retries and polling
   stay far below the threshold.

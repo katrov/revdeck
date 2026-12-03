@@ -54,6 +54,15 @@ export interface ReviewRisk {
     reasons: string[];
 }
 
+export interface LocalReviewInfo {
+    branch: string;
+    base: string;
+    projectKey: string;
+    root: string;
+    dirty: number;
+    detached: boolean;
+}
+
 export interface ReviewInfo {
     ref: { platform: Platform; host: string; project: string; number: number };
     title: string;
@@ -67,6 +76,7 @@ export interface ReviewInfo {
     webUrl: string;
     projectId?: number;
     merge?: MergeInfo;
+    local?: LocalReviewInfo;
     commit: { base: string; start: string; head: string };
     updatedAt: string;
     stats: { files: number; additions: number; deletions: number };
@@ -282,10 +292,15 @@ export interface FeatureDetail extends FeatureSummary {
 }
 
 export interface PreviewRef {
-    platform: Platform;
+    platform: Platform | 'local';
     host: string;
     project: string;
     number: number;
+    /** Локальный снимок: id в памяти демона и проект для навигации. */
+    localId?: string;
+    projectKey?: string;
+    branch?: string;
+    base?: string;
 }
 
 export interface ReviewListItem {

@@ -65,18 +65,21 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
     const push = (line = ''): void => {
         lines.push(line);
     };
-    push(`# ${t('Ревью', 'Review')} ${review.info.ref.project}#${review.info.ref.number}: ${review.info.title}`);
-    push(review.info.webUrl);
-    const own = isOwnReview(review);
+    const local = review.info.local;
+    if (local) push(`# ${t('Ревью ветки', 'Branch review')} \`${local.branch}\``);
+    else push(`# ${t('Ревью', 'Review')} ${review.info.ref.project}#${review.info.ref.number}: ${review.info.title}`);
+    if (review.info.webUrl) push(review.info.webUrl);
+    const own = local ? null : isOwnReview(review);
     const ownSuffix = own === null ? '' : own ? ` · ${t('это ваш MR', 'your MR')}` : ` · ${t('чужой MR', "someone else's MR")}`;
-    push(`${review.info.sourceBranch} → ${review.info.targetBranch} · ${review.info.state} · ${t('автор', 'by')} ${review.info.author}${ownSuffix}`);
+    const stateLabel = local ? t('локальный diff', 'local diff') : review.info.state;
+    push(`${review.info.sourceBranch} → ${review.info.targetBranch} · ${stateLabel} · ${t('автор', 'by')} ${review.info.author}${ownSuffix}`);
     push('');
     const merge = review.info.merge;
     const targetBranch = review.info.targetBranch;
     const shortSha = (sha: string | undefined): string => (sha ? sha.slice(0, 12) : '?');
     push(`## ${t('Ветка и база сравнения', 'Branch and comparison base')}`);
     push(
-        `${t('Куда мержится', 'Merges into')}: ${
+        `${local ? t('База сравнения', 'Compared against') : t('Куда мержится', 'Merges into')}: ${
             targetBranch ? `\`${targetBranch}\`` : t('не применимо (локальный diff)', 'not applicable (local diff)')
         }`,
     );
@@ -85,7 +88,19 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         push(`${t('Снимок diff', 'Diff snapshot')}: \`${shortSha(review.info.commit.base)}\` → \`${shortSha(review.info.commit.head)}\``);
     }
     push(`${t('Снимок обновлён', 'Snapshot updated')}: ${when(review.syncedAt, language)}`);
-    if (!targetBranch) {
+    if (local) {
+        push(`${t('Статус мержа', 'Merge status')}: ${t('не применим (локальный diff)', 'not applicable (local diff)')}`);
+        push(t(
+            '> Это локальный diff без платформы: тредов, реакций, CI-checks и approvals нет. Замечания не публикуются, отчёт — единственный артефакт.',
+            '> This is a local diff without a platform: there are no threads, reactions, CI checks or approvals. Findings are not published; the report is the only artifact.',
+        ));
+        if (local.dirty > 0) {
+            push(t(
+                `> В рабочей копии ${local.dirty} файлов с незакоммиченными изменениями — они не входят в diff.`,
+                `> The working copy has ${local.dirty} files with uncommitted changes — they are not part of the diff.`,
+            ));
+        }
+    } else if (!targetBranch) {
         push(`${t('Статус мержа', 'Merge status')}: ${t('не применим', 'not applicable')}`);
     } else if (!merge) {
         push(`${t('Статус мержа', 'Merge status')}: ${t('не проверялся', 'not checked')}`);
@@ -175,11 +190,23 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
     }
     push('');
     if (options.scenario === 'feedback') {
-        push(`## ${t('Сценарий: замечания к своему MR', 'Scenario: feedback on your own MR')}`);
-        push(t(
-            'Процедура: `Feedback.md` из skill revdeck. Сначала сверьте рабочую ветку с MR, затем разберите открытые треды и комментарии к строкам.',
-            'Procedure: `Feedback.md` from the revdeck skill. First verify the working branch matches the MR, then work through open threads and line comments.',
-        ));
+        const local = Boolean(review.info.local);
+        push(
+            local
+                ? `## ${t('Сценарий: доработка своей ветки', 'Scenario: improving your branch')}`
+                : `## ${t('Сценарий: замечания к своему MR', 'Scenario: feedback on your own MR')}`,
+        );
+        push(
+            local
+                ? t(
+                      'Процедура: `Feedback.md` из skill revdeck. Сверьте diff с базой, отметьте незакоммиченное и разберите найденные замечания; отчёт собирает человек.',
+                      'Procedure: `Feedback.md` from the revdeck skill. Check the diff against the base, note uncommitted changes and work through the findings; the human builds the report.',
+                  )
+                : t(
+                      'Процедура: `Feedback.md` из skill revdeck. Сначала сверьте рабочую ветку с MR, затем разберите открытые треды и комментарии к строкам.',
+                      'Procedure: `Feedback.md` from the revdeck skill. First verify the working branch matches the MR, then work through open threads and line comments.',
+                  ),
+        );
         push('');
     } else if (options.scenario === 'review') {
         push(`## ${t('Сценарий: ревью чужого MR', "Scenario: reviewing someone else's MR")}`);

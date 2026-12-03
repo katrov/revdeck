@@ -294,6 +294,33 @@ server.registerTool(
 );
 
 server.registerTool(
+    'revdeck_local',
+    {
+        title: 'Review the current branch',
+        description:
+            'Open or refresh a local review of the current branch against its base (origin/HEAD, provider.base or the base argument): ' +
+            'diff, rules and a stable review id. No platform is used: threads, checks, approvals and publishing are unavailable. ' +
+            'Use the returned id with revdeck_context and revdeck_draft_findings; the markdown report is built by the human in CLI.',
+        inputSchema: {
+            base: z.string().min(1).max(255).optional().describe('Base ref to compare against, for example origin/main or develop'),
+        },
+    },
+    async ({ base }) => {
+        try {
+            const current = await scope();
+            const result = await call<{ review: ReviewView }>('reviews.openLocal', {
+                root: daemonRoot(current.root),
+                ...(base ? { base } : {}),
+            });
+            const review = result.review;
+            return ok(`${summarize(review)}\nNext: revdeck_context(review="${review.id}", scenario="feedback").`, { reviewId: review.id });
+        } catch (error) {
+            return failure(error);
+        }
+    },
+);
+
+server.registerTool(
     'revdeck_feature',
     {
         title: 'Feature context',

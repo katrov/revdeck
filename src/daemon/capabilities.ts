@@ -22,6 +22,7 @@ const AGENT_METHODS = new Set([
     'reviews.list',
     'reviews.get',
     'reviews.open',
+    'reviews.openLocal',
     'reviews.refresh',
     'reviews.remoteList',
     'versions.list',

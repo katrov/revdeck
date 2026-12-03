@@ -76,6 +76,21 @@ export interface MergeInfo {
     conflictFiles?: string[];
 }
 
+/**
+ * Локальный diff без платформы: ветка против базы. Снимок привязан к коммитам
+ * base/head, а ветка — ключ идентичности: переезд ветки даёт новый снимок.
+ */
+export interface LocalReviewInfo {
+    branch: string;
+    /** База сравнения, как она выбрана: origin/main, develop или --base. */
+    base: string;
+    projectKey: string;
+    root: string;
+    /** Незакоммиченные изменения: в diff не входят, но о них надо сказать. */
+    dirty: number;
+    detached: boolean;
+}
+
 export interface ReviewInfo {
     ref: ReviewRef;
     title: string;
@@ -91,6 +106,8 @@ export interface ReviewInfo {
     projectId?: number;
     /** Mergeability на момент последнего sync; старые снимки могут не иметь поля. */
     merge?: MergeInfo;
+    /** Признак локального ревью: платформа не используется, ref.number фиктивный. */
+    local?: LocalReviewInfo;
     commit: { base: string; start: string; head: string };
     updatedAt: string;
     mergedAt?: string;
