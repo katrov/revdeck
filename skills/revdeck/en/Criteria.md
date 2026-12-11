@@ -6,6 +6,12 @@ documents are mandatory for which paths and how to mechanically verify code agai
 wording of a rule and the section reference from the document itself. Where the document is silent,
 the finding gets the level minor or question (section 12), not an invented rule.
 
+`LanguageRules.md` is a separate baseline checklist of language-level defect patterns (null, async,
+concurrency, resources, injection, XSS…). It is **not** a source of rules and never sets a level: it
+only tells the reviewer what to look for so language defects are not missed when the documents are
+silent. Correctness/security levels still come from section 12 via a proven "input — result" scenario
+(section 10), and a repository document wins over any pattern in the checklist.
+
 revdeck computes the documents for specific paths: `rules.map` from `.revdeck.yml` and
 auto-discovery (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/*`). The ready-made list with
 sections arrives in the context (`rules.markdown`). Do not pick rules from memory and do not read all
@@ -18,6 +24,10 @@ Before choosing criteria, record for each file from the diff:
 - the project/package/module the file belongs to;
 - the file class: application code, state/stores, styles, tests, generated code, build or tooling
   config, documentation, AI-product config (`.agents`, `.claude`, `.codex`, `.cursor`), CI;
+- the read depth the class allows (`Review.md` step 4): `[lock]` — version delta only, `[generated]` —
+  changed lines and their source, `[docs]`/`[config]` — changed lines and the immediate neighborhood,
+  `[app]`/`[test]` — the hunk plus the enclosing function, and the whole file only when the hunk
+  needs the surrounding contract;
 - the layer by path (section 3) and the status: new file, changed, legacy zone; mark a path whose
   layer the document does not describe;
 - for a monorepo — the workspace and the application boundaries;
@@ -182,6 +192,15 @@ missing test is not a rule violation. Procedure:
    scenario of a false result is shown; without a scenario — **question**. A test that would not have
    failed on the code before the fix — **question**.
 4. Changed test configs and mocks — impact on existing tests (section 6).
+5. Scenario coverage: for every changed behavior name the scenario (`input → observable result`) and
+   find the test that asserts it. A test covers the scenario only when its assertion fails if the
+   changed line is reverted, and it does not assert only a mock, a snapshot of unchanged output or a
+   branch that did not change; otherwise it is a **question**, with the scenario named. For a deleted
+   test, `skip`, `.only` or a removed assertion, name the scenario that lost protection.
+6. Tests ledger: the result goes into the summary `coverage` as `tests:` lines, one per changed
+   behavior or test — `tests: <scenario> — covered|partial|missing — <test file:line> — <what is not
+   covered>`. The service rejects a summary when the diff adds or changes test files and no `tests:`
+   line is recorded; if the tests were not inspected, `tests: not checked — <reason>` is enough.
 
 ## 9. Documentation and AI-product configs
 
@@ -207,8 +226,20 @@ This is a list of places to look for defects, not rules: a **blocker** or **majo
 "input — result" scenario; without it the item remains **minor** or **question**. Verify against the
 code, not against the MR description:
 
+Run the matching section of `LanguageRules.md` over the diff first — it enumerates concrete
+language-level patterns (null/undefined, async races, resource release, injection, XSS, weak
+randomness) so they are not missed. Treat each match as a lead: confirm it against the code and its
+call sites, then apply the precision guard below.
+
+**Precision guard:** do not flag what deterministic tooling already catches (`tsc`, ESLint, `gofmt`,
+`go vet`, linters) unless the diff shows a concrete consequence those tools will not express. Do not
+infer concurrency, attacker control, resource ownership or an error contract from a function name or
+an import — read the actual call sites and input boundaries before a non-local claim.
+
 - async: unhandled promises, races on repeated calls, a stale response overwriting a newer one,
   missing cancellation on unmount or argument change;
+- errors and resources: exceptions/errors swallowed or converted into success; files, connections,
+  transactions, timers and subscriptions not released on the error path;
 - state: subscriptions without dispose, state mutation outside an action, extra/missing observers,
   computed functions on hot paths;
 - React/UI: effect dependencies, an effect instead of a computation during render, leaked handlers

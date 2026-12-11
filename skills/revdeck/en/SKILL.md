@@ -8,8 +8,8 @@ description: "Review a merge/pull request with the local revdeck. Two scenarios:
 The skill is platform-agnostic: revdeck normalizes GitLab and GitHub into a single model.
 Rules come from the repository, procedures come from this skill.
 
-Supporting files (`Review.md`, `Feedback.md`, `Feature.md`, `Criteria.md`, `Rules.md`, `Sources.md`) live in
-`.agents/skills/revdeck/`. If this file is opened through a symlink (for example
+Supporting files (`Review.md`, `Feedback.md`, `Feature.md`, `Criteria.md`, `Rules.md`, `Sources.md`,
+`LanguageRules.md`) live in `.agents/skills/revdeck/`. If this file is opened through a symlink (for example
 `.claude/skills/revdeck/SKILL.md`), resolve those names in `.agents/skills/revdeck/`.
 
 ## Tools

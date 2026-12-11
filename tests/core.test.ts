@@ -7,7 +7,7 @@ import { fingerprintOf, mergeFindings, validateFinding } from '../src/core/findi
 import { normalizeMediaLinks, sanitizeBody } from '../src/core/sanitize.js';
 import { attachmentSpec, matchesSignature } from '../src/core/attachments.js';
 import { canonicalJson } from '../src/core/canonical.js';
-import { globToRegExp, classifyFile } from '../src/core/glob.js';
+import { globToRegExp, classifyFile, isLockFile } from '../src/core/glob.js';
 import { parseRemote } from '../src/core/git.js';
 import { parseReviewUrl, webUrl } from '../src/core/refs.js';
 import { normalizeHeading, extractExcerpt } from '../src/core/rules.js';
@@ -204,6 +204,15 @@ describe('helpers', () => {
         expect(classifyFile('src/app.test.ts')).toBe('test');
         expect(classifyFile('docs/Architecture.md')).toBe('docs');
         expect(classifyFile('package-lock.json')).toBe('config');
+    });
+
+    it('recognizes dependency lock files', () => {
+        for (const path of ['package-lock.json', 'web/yarn.lock', 'pnpm-lock.yaml', 'Cargo.lock', 'go.sum', 'poetry.lock', 'bun.lockb']) {
+            expect(isLockFile(path)).toBe(true);
+        }
+        for (const path of ['src/lock.ts', 'docs/lockfile.md', 'package.json']) {
+            expect(isLockFile(path)).toBe(false);
+        }
     });
 
     it('parses remotes and urls', () => {

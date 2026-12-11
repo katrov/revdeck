@@ -2,6 +2,7 @@ import type { Locale } from './locale.js';
 import { plural } from './locale.js';
 import type { ReviewView } from '../daemon/view.js';
 import type { Finding, Level } from './types.js';
+import { splitTestsLedger } from './tests-ledger.js';
 
 /**
  * Markdown-отчёт локального ревью: единственный артефакт шота.
@@ -68,7 +69,9 @@ export function renderLocalReport(view: ReviewView, options: LocalReportOptions 
         if (summary.summary.trim()) lines.push('', summary.summary.trim());
         lines.push(...sectionLines(t('Что изменено', 'What changed'), summary.changes));
         lines.push(...sectionLines(t('На что смотреть', 'What to focus on'), summary.focus));
-        lines.push(...sectionLines(t('Что проверено', 'What was checked'), summary.coverage));
+        const checked = splitTestsLedger(summary.coverage);
+        lines.push(...sectionLines(t('Что проверено', 'What was checked'), checked.coverage));
+        lines.push(...sectionLines(t('Тесты и сценарии', 'Tests and scenarios'), checked.tests));
         lines.push(...sectionLines(t('Что не проверено', 'Not checked'), summary.unknowns));
         lines.push(...sectionLines(t('Уже сказано в тредах', 'Already covered'), summary.duplicates));
         lines.push(...sectionLines(t('Кандидаты в правила', 'Rule candidates'), summary.ruleCandidates));

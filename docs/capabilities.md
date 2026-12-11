@@ -106,7 +106,9 @@ The core guarantees:
   decisions (`accept`/`reject`/`discuss`), private agent notes and publish status.
 - Multi-agent review roles and shards (`review.agents`, `review.roles`, custom roles), plus an
   ad-hoc `verifier` role for an adversarial pass over the lead's candidates; the daemon stores the
-  lead's merged result.
+  lead's merged result. The `tests` role judges scenarios, not presence: it maps every changed
+  behavior to the test that asserts it and returns a `tests:` ledger in `coverage`, which the daemon
+  requires when the diff adds or changes tests.
 - Portable review evidence (`revdeck evidence`): rule documents with excerpt hashes, actual check runs
   with commits, findings with human decisions, publication counts and the event timeline.
 - Analytics: accepted/rejected/pending findings, acceptance rate, threads, drafts, rejected
@@ -136,8 +138,10 @@ The core guarantees:
   cross-project feature workflow.
 - MCP prompts `review-mr`, `close-feedback` and `review-feature`; they mirror the `review`, `feedback`
   and feature commands.
-- Context is deterministic and size-limited: summary, changed files, effective rules, threads,
-  findings, drafts and next actions.
+- Context is deterministic and size-limited: summary, changed files with their class (`[lock]`,
+  `[generated]`, `[test]`, `[docs]`, `[config]`, …), effective rules, threads, findings, drafts and
+  next actions. The class bounds reading: lock and generated files are read through changed lines
+  only, another file is opened in full only when the hunk needs the surrounding contract.
 - The agent cannot publish, resolve threads, approve/merge or call platform CLIs directly.
 - Publication requires an approval bound to a hash of the exact plan; `publish.commit` is idempotent
   and skips already-posted items.

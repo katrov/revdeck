@@ -56,7 +56,27 @@ export const REVIEW_ROLES: Record<BuiltinReviewRoleId, ReviewRole> = {
     tests: {
         criteria: ['8'],
         title: { ru: 'Тесты', en: 'Tests' },
-        focus: { ru: 'покрытие, assertions, отсутствующие сценарии и нестабильные тесты', en: 'coverage, assertions, missing scenarios and flaky tests' },
+        focus: { ru: 'сценарии и покрытие, assertions, отсутствующие проверки и нестабильные тесты', en: 'scenarios and coverage, assertions, missing checks and flaky tests' },
+        instructions: {
+            ru:
+                'Ты оцениваешь тесты и сценарии, которые они покрывают, а не только их наличие. ' +
+                'Для каждого изменённого поведения сформулируй сценарий «вход → наблюдаемый результат» и найди тест, который его утверждает. ' +
+                'Для каждого добавленного или изменённого теста проверь: какой assertion ловит новое поведение, упал бы тест при откате кода до изменения, ' +
+                'не проверяет ли он только мок, снимок неизменившегося вывода или старую ветку. ' +
+                'Для удалённого, ослабленного (`skip`, `.only`, снятый assertion) или заглушечного теста назови сценарий, который остался без защиты. ' +
+                'Итог верни лиду строками реестра: `tests: <сценарий> — covered|partial|missing — <тест file:line> — <что не покрыто>`. ' +
+                'Для сценария без теста укажи риск и уровень «вопрос»: без сценария находку не выставляй. ' +
+                'Если тестов нет или проверить их не удалось, верни строку `tests: не проверялось — <причина>`.',
+            en:
+                'You judge the tests and the scenarios they cover, not just their presence. ' +
+                'For every changed behavior state the scenario “input → observable result” and find the test that asserts it. ' +
+                'For every added or changed test check: which assertion catches the new behavior, would the test fail when the change is reverted, ' +
+                'and does it assert only a mock, a snapshot of unchanged output or an unchanged branch. ' +
+                'For a deleted, weakened (`skip`, `.only`, removed assertion) or stubbed test, name the scenario left without protection. ' +
+                'Return the ledger to the lead as `tests:` lines: `tests: <scenario> — covered|partial|missing — <test file:line> — <what is not covered>`. ' +
+                'For a scenario without a test, give the risk and the level `question`: do not raise a finding without a scenario. ' +
+                'If there are no tests or they could not be checked, return `tests: not checked — <reason>`.',
+        },
     },
     security: {
         criteria: ['10'],

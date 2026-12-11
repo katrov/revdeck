@@ -52,6 +52,18 @@ export function matchesAny(patterns: readonly string[], value: string): boolean 
     return patterns.some((pattern) => globToRegExp(pattern).test(value));
 }
 
+/**
+ * Зависимости-слепки: их ревьюят по дельте версий, а файл целиком не читают.
+ * `classifyFile` относит их к конфигам, но класс `[lock]` в контексте отдельный:
+ * он прямо запрещает открывать сотни килобайт ради строки с версией.
+ */
+const LOCK_FILE =
+    /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|deno\.lock|cargo\.lock|go\.sum|poetry\.lock|pipfile\.lock|composer\.lock|gemfile\.lock|mix\.lock|pubspec\.lock)$/i;
+
+export function isLockFile(path: string): boolean {
+    return LOCK_FILE.test(path);
+}
+
 /** Приблизительный тип файла — только для выбора правил, не для оценки кода. */
 export function classifyFile(path: string): 'app' | 'test' | 'style' | 'config' | 'docs' | 'generated' | 'other' {
     const lower = path.toLowerCase();

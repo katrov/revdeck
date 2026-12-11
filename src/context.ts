@@ -5,7 +5,14 @@ import type { CheckRun } from './core/types.js';
 import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, roleCriteriaText, type ResolvedReviewRole } from './core/review-roles.js';
 import { shardPaths } from './core/shard.js';
 import { headTailLines } from './core/clip.js';
+import { splitTestsLedger } from './core/tests-ledger.js';
 import { isOwnReview, suggestedScenario as detectSuggestedScenario, type ReviewScenario } from './core/scenario.js';
+import { classifyFile, isLockFile } from './core/glob.js';
+
+/** Класс файла для секции Files: `[lock]` отдельно от конфигов — он запрещает чтение файла целиком. */
+function fileClass(path: string): string {
+    return isLockFile(path) ? 'lock' : classifyFile(path);
+}
 
 export interface RulesPayload {
     markdown: string;
@@ -267,9 +274,14 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
             push(`${t('Фокус', 'Focus')}:`);
             for (const item of review.summary.focus) push(`- ${item}`);
         }
-        if (review.summary.coverage?.length) {
+        const checked = splitTestsLedger(review.summary.coverage);
+        if (checked.coverage.length) {
             push(`${t('Что проверено', 'Coverage')}:`);
-            for (const item of review.summary.coverage) push(`- ${item}`);
+            for (const item of checked.coverage) push(`- ${item}`);
+        }
+        if (checked.tests.length) {
+            push(`${t('Тесты и сценарии', 'Tests and scenarios')}:`);
+            for (const item of checked.tests) push(`- ${item}`);
         }
         if (review.summary.unknowns?.length) {
             push(`${t('Что не проверено', 'Not checked')}:`);
@@ -293,7 +305,7 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
     }
     push(`## ${t('Файлы', 'Files')} (${visibleFiles.length}${shardCount > 1 ? ` / ${review.files.length}` : ''})`);
     for (const file of visibleFiles) {
-        push(`- ${file.path} (${file.status}, +${file.additions} −${file.deletions})${file.binary ? ' [binary]' : ''}`);
+        push(`- ${file.path} (${file.status}, +${file.additions} −${file.deletions}) [${fileClass(file.path)}${file.binary ? ', binary' : ''}]`);
     }
     if (shardCount > 1) {
         if (!visibleFiles.length) {
@@ -308,6 +320,12 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
             push('');
             push(`${t('Вне этого шарда (без diff)', 'Outside this shard (no diff)')}: ${shown.join(', ')}${rest}`);
         }
+    }
+    if (visibleFiles.length) {
+        push(t(
+            '> `[lock]` и `[generated]` читаются только по изменённым строкам; остальные файлы открываются целиком, только когда хунку нужен окружающий контракт.',
+            '> `[lock]` and `[generated]` are read through changed lines only; other files are opened in full only when the hunk needs the surrounding contract.',
+        ));
     }
     push('');
     if (review.groups?.length) {

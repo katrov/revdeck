@@ -34,6 +34,11 @@ npm test
 npm run build
 ```
 
+The review procedure and the agent context are part of the prompt budget, so a change that grows
+either should come with a measurement: `npm run measure:tokens` reports the MCP tool schemas, the
+skill documents (en/ru), the rendered context and, with `--range <a..b>`, the diff and the cost of
+reading the changed files in full. Compare the numbers before and after the change.
+
 For manual testing, `npm run dev:daemon` starts the daemon from source; `npm run dev:ui` starts Vite.
 The daemon serves the built UI from `dist/ui`, so run `npm run build:ui` before checking the full app.
 

@@ -192,3 +192,7 @@ documents declared in `context.sources` of each repository (`context.maxBytes` c
 - Snippets for threads and findings are computed on the server and size-limited.
 - Rule context size is controlled by `rules.maxDocumentBytes` and `rules.maxTotalBytes` (`0` =
   unlimited); MCP context can additionally be capped by the `max_bytes` parameter.
+- The agent context marks every changed file with its class (`[lock]`, `[generated]`, `[test]`,
+  `[docs]`, `[config]`, …). The procedure reads lock and generated files through changed lines only and
+  opens another file in full only when the hunk needs the surrounding contract: full-file reads, not
+  the diff, are the dominant prompt cost on large MRs (one lock file can exceed 100 KB).

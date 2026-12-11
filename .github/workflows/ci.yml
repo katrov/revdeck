@@ -31,6 +31,10 @@ jobs:
       - run: npm run audit:effects -- --ci
       - run: npm test
       - run: npm run build
+      # Бюджет промпта печатается в логе: рост схем MCP, скилла или контекста видно в PR.
+      - name: Prompt budget
+        if: matrix.node == 22
+        run: npm run measure:tokens
       - name: Package dry run
         if: matrix.node == 22
         run: npm pack --dry-run

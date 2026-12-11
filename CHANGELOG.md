@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Built-in per-language defect checklist (`skills/revdeck/{en,ru}/LanguageRules.md`): concrete
+  language-level patterns (null/undefined, async races, resource release, injection, XSS, weak
+  randomness) for TS/JS, Go, Python, Java/Kotlin, Rust and SQL plus a universal grid. It primes the
+  correctness/security pass so language bugs are not missed when the repository documents are silent
+  about them; it is a recognition aid, not a rule source, and never sets a finding level by itself.
+- The review procedure now opens with a short internal risk plan (`Summary` + severity-tagged risk
+  points + what to inspect), requires a per-file coverage ledger (each changed file marked `reviewed`
+  or `skipped(reason)`), and re-anchors a drifted finding line instead of publishing it.
+- The `tests` role now judges scenario coverage instead of test presence: for every changed behavior
+  it names the scenario (`input → observable result`) and the test that asserts it, checks that the
+  assertion fails on reverted code and does not assert only a mock, and returns a ledger of
+  `tests: <scenario> — covered|partial|missing — <test file:line>` lines. The daemon rejects a
+  summary without that ledger when the diff adds or changes test files; a `tests: not checked —
+  <reason>` line is the escape when the tests could not be inspected. The UI, markdown report,
+  `revdeck evidence` and the agent context render it as a separate **Tests and scenarios** block.
+- `npm run measure:tokens` reports the prompt budget — MCP tool schemas, skill documents (en/ru),
+  the rendered context and, with `--range <a..b>`, the diff and the cost of reading the changed files
+  in full. Tokens are a chars-per-token estimate for comparing releases, not for billing; the script
+  warns when `dist/` is older than `src/`.
+
+### Changed
+
+- The agent context marks every changed file with its class (`[lock]`, `[generated]`, `[test]`,
+  `[docs]`, `[config]`, `[style]`, `[app]`, `[other]`) and one line explains how to use it. The
+  review procedure now bounds full-file reads: lock files are read as the version delta only,
+  generated files through their source, docs and configs by changed lines and their neighborhood, and
+  another file is opened in full only when the hunk needs the surrounding contract. `reviewed` in the
+  coverage ledger means the change was reviewed at that depth; `skipped(reason)` is legitimate for a
+  lock file, generated output, a mechanical rename or a file outside the review scope.
+  `LanguageRules.md` is read by the matching language sections instead of as a whole file.
+  On this repository's own diffs full-file reads were 7–9× the diff (up to 240 KB for 30 files, one
+  lock file alone is 146 KB), so this removes the dominant prompt cost.
+
 ## [0.20.0] - 2026-12-03
 
 ### Added
