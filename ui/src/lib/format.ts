@@ -22,3 +22,13 @@ export function plainText(value: string): string {
         .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
         .replace(/^>\s?/gm, '');
 }
+
+/** Реестр тестов (`tests:`-строки в coverage) показывается отдельным блоком. */
+export function splitTestsLedger(lines: string[] | undefined): { coverage: string[]; tests: string[] } {
+    const coverage: string[] = [];
+    const tests: string[] = [];
+    for (const line of lines ?? []) {
+        (/^\s*tests:/i.test(line) ? tests : coverage).push(line);
+    }
+    return { coverage, tests };
+}

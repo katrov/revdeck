@@ -81,6 +81,21 @@ describe('review evidence', () => {
         expect(text).toContain('model, harness');
     });
 
+    it('renders the tests ledger as its own block', () => {
+        const base = payload();
+        const withTests = {
+            ...base,
+            summary: {
+                ...base.summary!,
+                coverage: ['src/app.ts reviewed', 'tests: adds b — covered — src/app.test.ts:3 — assertion on the value'],
+            },
+        };
+        const text = renderEvidenceMarkdown(withTests);
+        expect(text).toContain('Tests and scenarios:');
+        expect(text).toContain('src/app.test.ts:3');
+        expect(text).toContain('Coverage:');
+    });
+
     it('states explicitly when checks were never run', () => {
         const empty = { ...payload(), checks: { planned: [], runs: [] } };
         const text = renderEvidenceMarkdown(empty);

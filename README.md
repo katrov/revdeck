@@ -26,7 +26,12 @@ and a web UI. Platform tokens stay on the host.
 
 - **Rules, not vibes.** For every changed path revdeck selects the repository documents and the exact
   sections (`AGENTS.md`, architecture, style guides, ADRs). The agent gets a deterministic, size-limited
-  context instead of generic “review this PR” instructions.
+  context instead of generic “review this PR” instructions. A built-in per-language defect checklist
+  (`LanguageRules.md`) primes the correctness/security pass so language-level bugs (null, races,
+  resource leaks, injection) are not missed when the repository documents are silent about them — as a
+  recognition aid, never a rule source. Every changed file carries its class (`[lock]`, `[generated]`,
+  `[test]`, `[docs]`, …), so a lock file is reviewed as a version delta instead of pulling 150 KB into
+  the prompt.
 - **Humans publish.** The agent writes drafts. The UI shows exactly what will be posted; publishing is
   bound to a hash of the plan and is idempotent. The devcontainer bridge has no `publish.approve` or
   `publish.commit`: only the human UI or the host CLI can create and execute an approval.
@@ -376,6 +381,12 @@ confirms or refutes each finding; it is not part of the default plan. Default is
 correctness, architecture and tests. A role list shorter than `agents` is repeated. Custom roles with a title, description, criteria and instructions live in
 `review.customRoles`.
 
+The `tests` role is a scenario pass, not a presence check: for every changed behavior it names the
+scenario (`input → observable result`) and the test that asserts it, and returns ledger lines
+`tests: <scenario> — covered|partial|missing — <test file:line>` in `coverage`. The daemon rejects a
+summary without the ledger when the diff adds or changes test files, and the UI, the report and the
+agent context show it as a separate **Tests and scenarios** block.
+
 Several reviews can be opened together: `revdeck open 345 344 556` or `revdeck_open` with an array of
 inputs. Each review gets its own group of agents; findings from different MRs are never merged.
 
@@ -536,7 +547,7 @@ configuration — isolate the agent.
 | `src/cli` | commands, `init`, `doctor`, export/import |
 | `src/mcp` | MCP server over stdio |
 | `ui` | Svelte 5 + Vite |
-| `skills/revdeck` | review procedures (SKILL, Review, Feedback, Criteria, Rules, Sources, `agents/openai.yaml`) |
+| `skills/revdeck` | review procedures (SKILL, Review, Feedback, Criteria, Rules, Sources, LanguageRules, `agents/openai.yaml`) |
 
 More: [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md),
 [capabilities](docs/capabilities.md#daemon-first).

@@ -30,6 +30,7 @@
     "typecheck": "npm run typecheck:server && npm run typecheck:ui",
     "typecheck:server": "node ./node_modules/typescript-7/bin/tsc --noEmit",
     "audit:effects": "tsx scripts/audit-effects.ts",
+    "measure:tokens": "tsx scripts/measure-tokens.ts",
     "typecheck:ui": "svelte-check --tsconfig ui/tsconfig.json --threshold error",
     "test": "vitest run",
     "test:watch": "vitest",

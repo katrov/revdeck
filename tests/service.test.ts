@@ -27,6 +27,24 @@ new file mode 100644
 +export const y = 2;
 `;
 
+const TESTS_PATCH = `diff --git a/src/app.ts b/src/app.ts
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -1,3 +1,4 @@
+ const a = 1;
++const b = 2;
+ const c = 3;
+diff --git a/src/list.test.ts b/src/list.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/list.test.ts
+@@ -0,0 +1,4 @@
++import { expect, it } from 'vitest';
++it('adds b', () => {
++    expect(1).toBe(1);
++});
+`;
+
 class FakeProvider implements Provider {
     readonly platform = 'gitlab' as const;
     readonly capabilities = { reactions: true, resolve: true, nativeDrafts: true, attachments: true };
@@ -193,6 +211,12 @@ class FakeProvider implements Provider {
     }
 }
 
+class FakeTestsProvider extends FakeProvider {
+    override async diff(): Promise<DiffFile[]> {
+        return parseUnifiedDiff(TESTS_PATCH);
+    }
+}
+
 let root: string;
 let store: Store;
 let service: ReviewService;
@@ -218,6 +242,7 @@ rules:
     service = new ReviewService({
         store,
         providerFactory: async (ref) => {
+            if (ref.number === 8) return new FakeTestsProvider(ref);
             if (!provider || provider.ref.number !== ref.number || provider.ref.project !== ref.project) provider = new FakeProvider(ref);
             return provider;
         },
@@ -369,6 +394,22 @@ rules: { sources: [AGENTS.md] }
         expect(() => service.setSummary(review.id, { title: 'x' })).toThrow(/read-only/);
         expect(() => service.setFindings(review.id, [])).toThrow(/read-only/);
         expect(() => service.setDraft(review.id, 'd1', { body: 'x' })).toThrow(/read-only/);
+    });
+
+    it('requires a tests ledger when the diff adds tests', async () => {
+        const review = await service.openReview(root, { input: 'https://gitlab.com/group/proj/-/merge_requests/8' });
+        expect(review.diff.map((file) => file.path)).toContain('src/list.test.ts');
+        expect(() => service.setSummary(review.id, { title: 'Add b', coverage: ['src/app.ts — прочитан'] })).toThrow(/tests:/);
+        const saved = service.setSummary(review.id, {
+            title: 'Add b',
+            coverage: [
+                'src/app.ts — прочитан',
+                'tests: adds b — covered — src/list.test.ts:2 — проверяет только заглушку',
+                'tests: not checked — e2e не запускались',
+            ],
+        });
+        expect(saved.coverage).toHaveLength(3);
+        expect(service.getReview(review.id).summary?.coverage).toContain('tests: adds b — covered — src/list.test.ts:2 — проверяет только заглушку');
     });
 
     it('stores summary and validates findings against the diff', async () => {

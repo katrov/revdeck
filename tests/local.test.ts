@@ -111,7 +111,7 @@ describe('local review', () => {
                 scope: 'main...feat/pagination · 2 files',
                 summary: 'Adds a b export and an empty list.',
                 changes: ['app.ts: new export'],
-                coverage: ['read the diff'],
+                coverage: ['read the diff', 'tests: pagination — covered — list.ts:3 — size and empty list'],
                 unknowns: ['no tests'],
             },
             'agent',
@@ -128,6 +128,8 @@ describe('local review', () => {
         expect(markdown).toContain('`app.ts:2`');
         expect(markdown).toContain('b is unused');
         expect(markdown).toContain('Adds a b export');
+        expect(markdown).toContain('### Tests and scenarios');
+        expect(markdown).toContain('tests: pagination — covered — list.ts:3 — size and empty list');
         expect(markdown).toContain('Platform threads, reactions, CI checks, approvals and merge status are unavailable');
         expect(markdown).toContain('Findings were not published to GitLab/GitHub');
     });

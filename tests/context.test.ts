@@ -68,6 +68,25 @@ describe('multi-agent context', () => {
         expect(text).toContain('§6, §10');
     });
 
+    it('marks every changed file with its class and bounds lock/generated reads', () => {
+        const withFiles = {
+            ...review,
+            files: [
+                ...review.files,
+                { path: 'package-lock.json', oldPath: 'package-lock.json', status: 'modified', binary: false, additions: 4, deletions: 4 },
+                { path: 'docs/Architecture.md', oldPath: 'docs/Architecture.md', status: 'modified', binary: false, additions: 2, deletions: 0 },
+                { path: 'ui/logo.png', oldPath: 'ui/logo.png', status: 'modified', binary: true, additions: 0, deletions: 0 },
+            ],
+        } as unknown as ReviewView;
+        const text = renderContext(withFiles, rules);
+        expect(text).toContain('- src/a.ts (modified, +1 −0) [app]');
+        expect(text).toContain('- package-lock.json (modified, +4 −4) [lock]');
+        expect(text).toContain('- docs/Architecture.md (modified, +2 −0) [docs]');
+        expect(text).toContain('- ui/logo.png (modified, +0 −0) [other, binary]');
+        expect(text).toContain('are read through changed lines only');
+        expect(text).toContain('opened in full only when the hunk needs the surrounding contract');
+    });
+
     it('names the shard axes: cross-cut for the lead, contract flags for a shard', () => {
         const lead = renderContext(review, rules);
         expect(lead).toContain('cross-cut');
@@ -82,6 +101,26 @@ describe('multi-agent context', () => {
         expect(text).toContain('Role: Verifier');
         expect(text).toContain('confirmed | refuted | needs-evidence');
         expect(text).toContain('§7, §12');
+    });
+
+    it('renders the tests role protocol and the ledger as its own block', () => {
+        const withSummary = {
+            ...review,
+            summary: {
+                title: 'Add b',
+                scope: '',
+                summary: 'Adds b.',
+                changes: [],
+                focus: [],
+                coverage: ['src/a.ts reviewed', 'tests: adds b — covered — src/a.test.ts:3 — ok'],
+                unknowns: [],
+            },
+        } as unknown as ReviewView;
+        const worker = renderContext(withSummary, rules, { role: 'tests' });
+        expect(worker).toContain('Role: Tests');
+        expect(worker).toContain('covered|partial|missing');
+        expect(worker).toContain('Tests and scenarios:');
+        expect(worker).toContain('src/a.test.ts:3');
     });
 
     it('warns when the assigned shard has no files', () => {

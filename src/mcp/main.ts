@@ -623,7 +623,8 @@ server.registerTool(
         title: 'Review summary',
         description:
             'Write the MR summary: goal, changes, focus, what was actually checked (coverage), what could not be checked (unknowns), skipped duplicates and rule candidates. ' +
-            'Shown in the UI and in the context.',
+            'When the diff adds or changes tests, coverage must carry a tests ledger as `tests: <scenario> — covered|partial|missing — <test file:line> — <what is not covered>` lines; ' +
+            'the daemon rejects a summary without it. Shown in the UI and in the context.',
         inputSchema: {
             review: reviewSchema,
             title: z.string().optional(),
@@ -631,7 +632,12 @@ server.registerTool(
             summary: z.string().optional(),
             changes: z.array(z.string()).optional(),
             focus: z.array(z.string()).optional(),
-            coverage: z.array(z.string()).optional().describe('Files, commands, manual scenarios actually checked'),
+            coverage: z
+                .array(z.string())
+                .optional()
+                .describe(
+                    'Files, commands and manual scenarios actually checked; test coverage goes here as `tests: <scenario> — covered|partial|missing — <test file:line>` lines',
+                ),
             unknowns: z.array(z.string()).optional().describe('What could not be checked and why (no checkout, tests not run, etc.)'),
             duplicates: z.array(z.string()).optional().describe('Findings skipped because they already exist in threads'),
             ruleCandidates: z.array(z.string()).optional().describe('Proposed repository rule candidates'),

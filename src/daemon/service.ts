@@ -14,6 +14,7 @@ import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, type Resolve
 import { diffFileSizes, diffStats, changedPaths, findNewLine, linePosition, parseUnifiedDiff, snippetAround } from '../core/diff.js';
 import { computeGroups } from '../core/groups.js';
 import { MAX_SHARDS, shardPaths } from '../core/shard.js';
+import { needsTestsLedger, splitTestsLedger } from '../core/tests-ledger.js';
 import { documentHash, type EvidenceDocument, type EvidencePayload } from '../core/evidence.js';
 import { codeownersFor, parseCodeowners } from '../core/codeowners.js';
 import { scanLines, type SecretFinding } from '../core/secrets.js';
@@ -1455,12 +1456,15 @@ export class ReviewService {
         this.assertWritable(id);
         const local = this.locals.get(id);
         if (local) {
+            const summary = this.normalizeSummary(input, local.review.summary);
+            this.assertTestsLedger(id, summary);
             // Выжимка локального шота живёт в памяти вместе со снимком.
-            local.review.summary = this.normalizeSummary(input, local.review.summary);
+            local.review.summary = summary;
             this.emit(id);
-            return local.review.summary;
+            return summary;
         }
         const summary = this.normalizeSummary(input, this.store.getSummary(id));
+        this.assertTestsLedger(id, summary);
         this.store.setSummary(id, summary);
         this.event(id, actor, 'summary.saved', {
             title: summary.title,
@@ -1475,6 +1479,22 @@ export class ReviewService {
         return summary;
     }
 
+    /**
+     * Diff, который добавляет или меняет тесты, требует реестра сценариев: без него
+     * «замечаний нет» не отличить от «тесты не читали». Одна строка `tests:` — уже ответ.
+     */
+    private assertTestsLedger(id: string, summary: ReviewSummary): void {
+        if (splitTestsLedger(summary.coverage).tests.length) return;
+        if (!needsTestsLedger(this.diffFor(id))) return;
+        throw new Error(
+            tr(
+                'В diff добавлены или изменены тесты, но в coverage нет реестра `tests:`. Укажите, какие сценарии они покрывают: ' +
+                    '`tests: <сценарий> — covered|partial|missing — <тест file:line> — <что не покрыто>`, а если тесты не проверялись — `tests: не проверялось — <причина>`.',
+                'The diff adds or changes tests, but `coverage` has no `tests:` ledger. State which scenarios they cover: ' +
+                    '`tests: <scenario> — covered|partial|missing — <test file:line> — <what is not covered>`, or `tests: not checked — <reason>` if they were not inspected.',
+            ),
+        );
+    }
 
     // ---------------------------------------------------------------- findings
 

@@ -17,6 +17,16 @@ describe('review roles', () => {
         expect(en?.instructions).toContain('confirmed | refuted | needs-evidence');
     });
 
+    it('gives the tests role a scenario protocol in both languages', () => {
+        const ru = resolveReviewRole('tests', 'ru');
+        const en = resolveReviewRole('tests', 'en');
+        expect(ru?.instructions).toContain('covered|partial|missing');
+        expect(en?.instructions).toContain('covered|partial|missing');
+        expect(ru?.instructions).toContain('откате');
+        expect(en?.instructions).toContain('reverted');
+        expect(DEFAULT_REVIEW_ROLES).toContain('tests');
+    });
+
     it('returns null for an unknown role', () => {
         expect(resolveReviewRole('nope', 'en')).toBeNull();
     });
