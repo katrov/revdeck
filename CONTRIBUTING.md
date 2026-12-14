@@ -105,12 +105,21 @@ overwrite files it does not own.
 
 ## Release (maintainers)
 
+`main` is protected, so a release is two steps: land the version bump through a pull request, then
+tag the merge commit.
+
 ```bash
-npm version minor
-git push --follow-tags
+git switch -c chore/release-<version> main
+npm version <minor|patch|major> --no-git-tag-version
+# src/version.ts must carry the same version; rename ## [Unreleased] in CHANGELOG.md
+# to ## [<version>] - <date>, open the PR and merge it
+git switch main && git pull
+git tag -a v<version> -m "v<version>"
+git push origin v<version>
 ```
 
-The `release` workflow publishes to npm with provenance and creates a GitHub release. It uses
+The tag starts the `release` workflow, which publishes to npm with provenance and creates a GitHub
+release. It uses
 [trusted publishing](https://docs.npmjs.com/trusted-publishers): GitHub Actions gets a short-lived
 OIDC token, so no npm token is stored in the repository and provenance is generated automatically.
 
@@ -124,6 +133,11 @@ The workflow runs on Node 24 and installs npm >= 11.15 because trusted publishin
 clear error; `ENEEDAUTH` from npm means the trusted publisher entry does not match the repo,
 workflow file or environment. The version in `src/version.ts` must match `package.json`.
 `prepublishOnly` re-runs build, typecheck and tests.
+
+If the "Publish to npm" step succeeds but the version never appears on the registry, staged
+publishing is enabled on npm (11.15+): the run staged the tarball instead of publishing it. Check
+`npm stage list` and approve with `npm stage approve <stage-id>`, or disable stage-only publishing
+in the package settings on npmjs.com.
 
 ## Security
 
