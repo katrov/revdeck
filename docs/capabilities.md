@@ -95,7 +95,7 @@ The core guarantees:
 - Merge readiness in the Overview: GitHub check runs or the latest GitLab pipeline, approvals,
   conflicts, behind-target and open threads, with links to checks and a manual refresh. The endpoint
   is read-only and cached for 60 seconds.
-- Review summary publishing: the stored summary (changes, focus, coverage, unknowns) can be posted as
+- Review summary publishing: the stored summary (changes, focus, coverage, unknowns, solution assessment) can be posted as
   a GitHub review with an `approve`/`request_changes`/`comment` verdict, or as a GitLab note plus
   approve/unapprove. The plan hash covers the exact text and verdict; publishing stays human-only.
   Hovering or focusing a reaction shows its count and the usernames of the people who reacted.
@@ -106,13 +106,22 @@ The core guarantees:
   decisions (`accept`/`reject`/`discuss`), private agent notes and publish status.
 - Multi-agent review roles and shards (`review.agents`, `review.roles`, custom roles), plus an
   ad-hoc `verifier` role for an adversarial pass over the lead's candidates; the daemon stores the
-  lead's merged result. The `tests` role judges scenarios, not presence: it maps every changed
-  behavior to the test that asserts it and returns a `tests:` ledger in `coverage`, which the daemon
-  requires when the diff adds or changes tests.
+  lead's merged result. Roles are lenses: the `tests` role judges scenarios, not presence (it maps
+  every changed behavior to the test that asserts it and returns a `tests:` ledger), and the `design`
+  role is the alternatives lens for section 11. The daemon builds a deterministic lens plan — large
+  diffs are auto-sharded (40 files per shard) and batched by `agents` — and, when sharded, requires a
+  `lens:` ledger in `coverage` covering every plan task. Lenses are also detected from the diff
+  (migrations → `data`, auth → `security`, OpenAPI → `api`+`compatibility`, lockfiles →
+  `dependencies`, CI → `build`, UI/i18n → `ux`), and every lens carries a protocol. Large or risky
+  diffs mark a mandatory verifier pass.
+- A focused `revdeck design <N>` pass: runs only the alternatives/design lens over the whole diff and
+  stores the result in the summary's `assessment` field (rendered in the UI, report and evidence) plus
+  `major`/`question` findings for clearly better or debatable alternatives.
 - Portable review evidence (`revdeck evidence`): rule documents with excerpt hashes, actual check runs
   with commits, findings with human decisions, publication counts and the event timeline.
 - Analytics: accepted/rejected/pending findings, acceptance rate, threads, drafts, rejected
-  suggestions.
+  suggestions, and a per-lens breakdown (`lens` on each finding) showing which lens catches what and
+  its acceptance.
 - Optional secret scan with masked previews only.
 - Optional review version history by head/base SHA.
 - Change groups: explicit or derived by file kind/module.
@@ -280,11 +289,13 @@ path.
 
 ## Operations
 
-- `revdeck init`: config, skill, harness adapters and MCP config; idempotent, never overwrites foreign
-  keys.
+- `revdeck init`: config and project MCP config; the skill is served by MCP (`revdeck_skill`) and is not
+  copied into the project; idempotent, never overwrites foreign keys.
+- `revdeck mcp`: MCP server over stdio. Its instructions point the agent to `revdeck_skill`, which
+  serves the procedure documents from the package; an MCP-only connection needs no project files.
 - `revdeck eject`: inverse operation; plan by default, `--yes` to apply, `--keep-config` to keep the
   config.
-- `revdeck doctor`: Node, git, `glab`/`gh` auth, daemon, adapters; knows about devcontainers.
+- `revdeck doctor`: Node, git, `glab`/`gh` auth, daemon, project MCP config; knows about devcontainers.
 - Platform access in the UI: Settings lists the GitLab/GitHub hosts from the project registry with their
   `glab`/`gh` state and lets a human paste a token; the daemon verifies it and stores it in the CLI.
 - When a required CLI is missing, the access card shows an install banner: the official installation

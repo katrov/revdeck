@@ -263,6 +263,9 @@ Besides the list of findings, the review gives an assessment of the solution as 
 turn into findings without `file:line`, but is output as a separate block of the result and answers
 the questions:
 
+In multi-agent reviews this section is the `design` lens: a whole-diff role that examines the solution
+from both a defender's and an attacker's position. Without that lens, the lead produces the block.
+
 1. Does the MR solve the stated task in the way the architecture provides, and in the layers where
    this code belongs.
 2. Which alternatives were available in the existing code, and why the chosen option is better or

@@ -87,6 +87,7 @@ describe('review evidence', () => {
             ...base,
             summary: {
                 ...base.summary!,
+                assessment: 'The chosen option is simpler, but couples the layers.',
                 coverage: ['src/app.ts reviewed', 'tests: adds b — covered — src/app.test.ts:3 — assertion on the value'],
             },
         };
@@ -94,6 +95,8 @@ describe('review evidence', () => {
         expect(text).toContain('Tests and scenarios:');
         expect(text).toContain('src/app.test.ts:3');
         expect(text).toContain('Coverage:');
+        expect(text).toContain('Solution assessment');
+        expect(text).toContain('couples the layers');
     });
 
     it('states explicitly when checks were never run', () => {

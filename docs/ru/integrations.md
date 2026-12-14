@@ -2,35 +2,44 @@
 
 [English](../integrations.md) | Русский
 
-У revdeck два переносимых слоя и один адаптерный:
+У revdeck три переносимых слоя и один адаптерный:
 
-- **MCP** (stdio) — инструменты `revdeck_*` работают в любом клиенте с MCP.
+- **MCP** (stdio) — инструменты `revdeck_*` работают в любом клиенте с MCP; `revdeck_skill` отдаёт
+  документы процедур из установленного пакета.
 - **CLI** — те же возможности без MCP: `revdeck review/feedback/open/context/findings/reply/publish`.
-- **`/`-команда** — у каждого харнесса своя; `revdeck init` создаёт нужный файл.
+- **`/`-команда** — у каждого харнесса своя; revdeck больше её не устанавливает — используйте MCP
+  prompts или плагин-обёртку, где харнесс это даёт, а в остальных случаях — MCP-инструменты.
 
-Полноценная интеграция = MCP + skill (процедуры) + команда (точка входа). Без MCP остаются CLI и
-skill: агент вызывает команды через shell.
+Достаточно одного MCP: подключите сервер один раз на уровне пользователя или харнесса, и агент
+читает процедуры через `revdeck_skill`; файлы в проекте не нужны. Инструкции сервера указывают на
+этот инструмент. `revdeck init` пишет только `.revdeck.yml`, строки в `.gitignore` и — для Claude и
+Cursor — проектную запись MCP; файлы скилла и команд он не копирует. Без MCP остаётся CLI: агент
+вызывает команды через shell.
 
 ## Матрица
 
-| Харнесс | `/`-команда | Что пишет `init` |
-|---|---|---|
-| Claude Code | `/revdeck` | `.claude/commands/revdeck.md`, `.claude/skills/revdeck/SKILL.md` → `../../../.agents/skills/revdeck/SKILL.md`, `.mcp.json` |
-| Cursor | `/revdeck` | `.cursor/commands/revdeck.md`, `.cursor/mcp.json` |
-| Codex CLI | prompt `revdeck` | `.codex/prompts/revdeck.md`; MCP — в `~/.codex/config.toml` (вручную) |
-| Gemini CLI | `/revdeck` | `.gemini/commands/revdeck.toml`; MCP — в настройках Gemini (вручную) |
-| OpenCode | `/revdeck` | `.opencode/command/revdeck.md` |
-| GitHub Copilot | prompt-файл | `.github/prompts/revdeck.prompt.md` |
-| DSH | плагин (см. ниже) | `.agents/skills/revdeck/*` (включая `agents/openai.yaml`) + YAML-сниппет в выводе |
-| Универсальный | — | `.agents/skills/revdeck/*` (включая `agents/openai.yaml`) + MCP |
+`init` всегда пишет `.revdeck.yml` и строки в `.gitignore`; в таблице — проектный MCP-конфиг, который
+он добавляет. Скилл и процедуры для любого харнесса приходят из пакета через MCP (`revdeck_skill`).
 
-`revdeck init --adapters dsh,claude` включает нужные явно. Повторный `init` обновляет командный
-файл, если он всё ещё совпадает со старым сгенерированным шаблоном; изменённый вручную файл не
-трогает. Чужие ключи `.mcp.json` сохраняются.
+| Харнесс | Проектный MCP-конфиг из `init` | Примечания |
+|---|---|---|
+| Claude Code | `.mcp.json` | `/revdeck` требует обёртки или MCP prompt |
+| Cursor | `.cursor/mcp.json` | `/revdeck` требует обёртки или MCP prompt |
+| Codex CLI | — | MCP в `~/.codex/config.toml` (вручную) |
+| Gemini CLI | — | MCP в настройках Gemini (вручную) |
+| OpenCode | — | подключите MCP в харнессе |
+| GitHub Copilot | — | подключите MCP в харнессе |
+| DSH | — | печатает YAML-сниппет для профиля Cordis; MCP prompts не поддерживаются |
+| Универсальный | — | подключите любой MCP-клиент |
+
+`revdeck init --adapters claude,cursor` включает нужные явно; остальные только печатают подсказку
+(DSH) или ничего не делают. Повторный `init` лишь мержит запись `revdeck` в MCP и не трогает чужие
+ключи.
 
 ## Явные команды сценариев
 
-Сгенерированная команда `/revdeck` принимает режим первым аргументом:
+Команда харнесса вроде `/revdeck` принимает режим первым аргументом (если её даёт обёртка или MCP
+prompt); `revdeck init` файлы команд больше не устанавливает:
 
 | Вызов | Сценарий |
 |---|---|
@@ -41,14 +50,12 @@ skill: агент вызывает команды через shell.
 Те же глаголы есть в CLI (`revdeck review 442`, `revdeck feedback 442`) и в MCP —
 `revdeck_context` с `scenario=review|feedback`. `revdeck open` печатает подходящую следующую команду,
 если пользователь платформы и автор MR известны. Сценарий не сохраняется: это аргумент вызова, а не
-свойство ревью.
+свойство ревью. Без команды харнесса вызовите `revdeck_skill` и MCP-инструменты напрямую.
 
-Скилл хранится в одном каноническом месте: `.agents/skills/revdeck` (включая `agents/openai.yaml`
-для OpenAI-харнессов). Харнессы со своим каталогом скиллов получают ссылку на него:
-`.claude/skills/revdeck/SKILL.md` — симлинк на `../../../.agents/skills/revdeck/SKILL.md`;
-остальные процедуры остаются в `.agents`. На Windows и ФС без симлинков этот единственный файл —
-короткий shim со ссылкой на `.agents`. Старые скопированные каталоги, созданные предыдущим `init`,
-заменяются, если в них остался `name: revdeck`.
+Скилл поставляется внутри пакета: `skills/revdeck/<locale>/` (`SKILL.md`, `Review.md`, `Feedback.md`,
+`Feature.md`, `Criteria.md`, `Rules.md`, `Sources.md`, `LanguageRules.md`). MCP-клиенты читают его
+через `revdeck_skill`; `init` в репозиторий его не копирует. Старые версии устанавливали
+`.agents/skills/revdeck`, `.claude/skills/revdeck` и файлы команд; `revdeck eject` их удаляет.
 
 Вложения комментариев загружает демон на хосте. GitLab использует project uploads и возвращает
 абсолютный URL; у GitHub публичного API загрузки нет, поэтому редактор просит вставить ссылку.
@@ -67,7 +74,10 @@ skill: агент вызывает команды через shell.
 }
 ```
 
-`init` пишет `npx -y revdeck mcp` в MCP-конфиг. Публикация через MCP
+`init` пишет `npx -y revdeck mcp` в проектный MCP-конфиг; подключение на уровне пользователя файлов
+в проекте не требует. Инструкции сервера говорят агенту вызвать `revdeck_skill`, который читает
+`SKILL.md` и остальные документы процедур из установленного пакета, — они следуют за версией revdeck
+без повторного `init`. Публикация через MCP
 требует `approval_id`: его выдаёт человек в UI или CLI с `--yes`, агент получить не может.
 
 ## Разрешения на MCP-инструменты
@@ -84,6 +94,7 @@ revdeck в основном только читают; черновики и п�
 {
   "permissions": {
     "allow": [
+      "mcp__revdeck__revdeck_skill",
       "mcp__revdeck__revdeck_list",
       "mcp__revdeck__revdeck_status",
       "mcp__revdeck__revdeck_open",
@@ -135,9 +146,11 @@ MCP-клиент DSH подключается в профиле Cordis:
       REVDECK_LANG: en
 ```
 
-Инструменты появятся как `mcp__revdeck__*`. MCP prompt templates DSH не поддерживает, поэтому
-`/revdeck` требует host-команды (`ctx.commands.register`) или client action — это отдельный
-плагин-обёртка. До него используйте skill + MCP-инструменты: `/`-слэш не обязателен для работы.
+Инструменты появятся как `mcp__revdeck__*`; инструкции сервера тоже попадают в системный промпт.
+MCP prompt templates DSH не поддерживает, поэтому `/revdeck` требует host-команды
+(`ctx.commands.register`) или client action — это отдельный плагин-обёртка. До него используйте
+`revdeck_skill` для загрузки процедуры и MCP-инструменты: `/`-слэш не обязателен для работы, а файлы
+скилла в проекте устанавливать не нужно.
 
 ## Контейнер и devcontainer
 
@@ -248,4 +261,4 @@ revdeck doctor
 ```
 
 Показывает найденные бинарники, авторизацию `glab`/`gh`, состояние демона, пути, которые видит сам
-демон, и установленный адаптер. В devcontainer проверяет демон хоста, а не ищет `glab`/`gh` внутри.
+демон, и проектный MCP-конфиг. В devcontainer проверяет демон хоста, а не ищет `glab`/`gh` внутри.

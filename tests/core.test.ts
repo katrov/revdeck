@@ -24,7 +24,7 @@ describe('config', () => {
         expect(config.rules.maxDocumentBytes).toBe(0);
         expect(config.rules.maxTotalBytes).toBe(0);
         expect(config.review.agents).toBe(3);
-        expect(config.review.roles).toEqual(['correctness', 'architecture', 'tests']);
+        expect(config.review.roles).toEqual(['correctness', 'architecture', 'design', 'tests']);
     });
 
     it('parses a map and checks', () => {
@@ -174,13 +174,14 @@ describe('findings', () => {
 
     it('matches by fingerprint when the line moved', () => {
         const merged = mergeFindings(previous, [
-            { level: 'major', file: 'a.ts', line: 42, title: 'Гонка', body: 'new body', comment: 'new comment' },
+            { level: 'major', file: 'a.ts', line: 42, title: 'Гонка', body: 'new body', comment: 'new comment', lens: 'concurrency' },
         ]);
         expect(merged).toHaveLength(1);
         expect(merged[0]!.id).toBe('f-1');
         expect(merged[0]!.line).toBe(42);
         expect(merged[0]!.comment).toBe('published text');
         expect(merged[0]!.decision).toBe('accept');
+        expect(merged[0]!.lens).toBe('concurrency');
     });
 
     it('validates drafts', () => {
@@ -189,6 +190,7 @@ describe('findings', () => {
         expect(validateFinding({ file: '', title: 't', body: 'b' }).error).toMatch(/file/);
         expect(validateFinding({ file: 'a', title: 't', body: 'b', level: 'high' }).error).toMatch(/level/);
         expect(validateFinding({ file: 'a', title: 't', body: 'b', line: 0 }).error).toMatch(/line/);
+        expect(validateFinding({ file: 'a', title: 't', body: 'b', lens: 'security' }).value?.lens).toBe('security');
     });
 });
 

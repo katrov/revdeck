@@ -131,6 +131,7 @@ export interface Finding {
     body: string;
     comment: string;
     rule?: string;
+    lens?: string;
     status: FindingStatus;
     discussionId: string | null;
     publishedAt: string | null;
@@ -184,6 +185,7 @@ export interface ReviewSummary {
     title: string;
     scope: string;
     summary: string;
+    assessment?: string;
     changes: string[];
     focus: string[];
     coverage?: string[];

@@ -44,8 +44,8 @@ const rules: RulesPayload = {
     language: 'en',
     agents: 2,
     roles: [
-        { id: 'correctness', title: 'Correctness', description: 'logic', criteria: ['6', '10'], instructions: '' },
-        { id: 'architecture', title: 'Architecture', description: 'layers', criteria: ['3', '4'], instructions: '' },
+        { id: 'correctness', title: 'Correctness', description: 'logic', criteria: ['6', '10'], scope: 'shard', instructions: '' },
+        { id: 'architecture', title: 'Architecture', description: 'layers', criteria: ['3', '4'], scope: 'full', instructions: '' },
     ],
 };
 
@@ -88,9 +88,22 @@ describe('multi-agent context', () => {
     });
 
     it('names the shard axes: cross-cut for the lead, contract flags for a shard', () => {
-        const lead = renderContext(review, rules);
+        const big = {
+            ...review,
+            files: Array.from({ length: 45 }, (_, index) => ({
+                path: `src/f${index}.ts`,
+                oldPath: `src/f${index}.ts`,
+                status: 'modified',
+                binary: false,
+                additions: 1,
+                deletions: 0,
+            })),
+            stats: { files: 45, additions: 45, deletions: 0 },
+        } as unknown as ReviewView;
+        const lead = renderContext(big, rules);
         expect(lead).toContain('cross-cut');
-        expect(lead).toContain('Record the run axes in `coverage`');
+        expect(lead).toContain('lens ledger');
+        expect(lead).toContain('lens: <role> — <full|i/N>');
         const worker = renderContext(review, rules, { role: 'correctness', shard: { index: 1, count: 2 } });
         expect(worker).toContain('You only see the files of your shard');
         expect(worker).toContain('outside your shard');
@@ -103,6 +116,29 @@ describe('multi-agent context', () => {
         expect(text).toContain('§7, §12');
     });
 
+    it('renders the plan grid and the whole-diff design lens', () => {
+        const big = {
+            ...review,
+            files: Array.from({ length: 45 }, (_, index) => ({
+                path: `src/f${index}.ts`,
+                oldPath: `src/f${index}.ts`,
+                status: 'modified',
+                binary: false,
+                additions: 1,
+                deletions: 0,
+            })),
+            stats: { files: 45, additions: 45, deletions: 0 },
+        } as unknown as ReviewView;
+        const lead = renderContext(big, rules);
+        expect(lead).toContain('Plan:');
+        expect(lead).toContain('tasks');
+        expect(lead).toContain('batch');
+        const design = renderContext(review, rules, { role: 'design' });
+        expect(design).toContain('Role: Alternatives and design');
+        expect(design).toContain('section 11');
+        expect(design).toContain('without a shard');
+    });
+
     it('renders the tests role protocol and the ledger as its own block', () => {
         const withSummary = {
             ...review,
@@ -113,6 +149,7 @@ describe('multi-agent context', () => {
                 changes: [],
                 focus: [],
                 coverage: ['src/a.ts reviewed', 'tests: adds b — covered — src/a.test.ts:3 — ok'],
+                assessment: 'Альтернатива — вынести в util; выбранный вариант проще.',
                 unknowns: [],
             },
         } as unknown as ReviewView;
@@ -121,6 +158,8 @@ describe('multi-agent context', () => {
         expect(worker).toContain('covered|partial|missing');
         expect(worker).toContain('Tests and scenarios:');
         expect(worker).toContain('src/a.test.ts:3');
+        expect(worker).toContain('Solution assessment');
+        expect(worker).toContain('вынести в util');
     });
 
     it('warns when the assigned shard has no files', () => {

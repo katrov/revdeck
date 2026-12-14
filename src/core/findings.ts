@@ -14,6 +14,7 @@ export interface FindingDraft {
     comment: string;
     agentNote?: string;
     rule?: string;
+    lens?: string;
 }
 
 export interface FindingValidation {
@@ -33,6 +34,7 @@ export function validateFinding(raw: unknown): FindingValidation {
     const comment = typeof item.comment === 'string' ? item.comment.trim() : body;
     const agentNote = typeof item.agentNote === 'string' ? item.agentNote.trim().slice(0, 8000) : '';
     const rule = typeof item.rule === 'string' ? item.rule.trim().slice(0, 500) : '';
+    const lens = typeof item.lens === 'string' ? item.lens.trim().slice(0, 64) : '';
     if (!file) return { value: null, error: tr('не указан file', 'file is required') };
     if (!title) return { value: null, error: tr('не указан title', 'title is required') };
     if (!comment) return { value: null, error: tr('пустой comment', 'comment is empty') };
@@ -58,6 +60,7 @@ export function validateFinding(raw: unknown): FindingValidation {
             comment,
             agentNote,
             ...(rule ? { rule } : {}),
+            ...(lens ? { lens } : {}),
         },
         error: '',
     };
@@ -111,6 +114,7 @@ export function mergeFindings(previous: Finding[], incoming: FindingDraft[], opt
                 comment: match.status === 'published' ? match.comment : draft.comment,
                 agentNote: draft.agentNote ?? match.agentNote ?? '',
                 ...(draft.rule ? { rule: draft.rule } : match.rule ? { rule: match.rule } : {}),
+                ...(draft.lens ? { lens: draft.lens } : match.lens ? { lens: match.lens } : {}),
                 status: match.status === 'stale' ? 'draft' : match.status,
                 fingerprint,
             });
@@ -130,6 +134,7 @@ export function mergeFindings(previous: Finding[], incoming: FindingDraft[], opt
             body: draft.body,
             comment: draft.comment,
             ...(draft.rule ? { rule: draft.rule } : {}),
+            ...(draft.lens ? { lens: draft.lens } : {}),
             status: 'draft',
             discussionId: null,
             publishedAt: null,

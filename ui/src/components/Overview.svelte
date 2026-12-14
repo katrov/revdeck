@@ -1,7 +1,7 @@
 <script lang="ts">
     import { app, errorText, focusLine, focusNote, focusThread, notify, relativeTime, setTab } from '../lib/state.svelte';
     import { addAgentMessage, getCodeowners, getReadiness, getVersions } from '../lib/api';
-    import { plainText, splitTestsLedger, truncate } from '../lib/format';
+    import { plainText, splitCoverage, truncate } from '../lib/format';
     import { plural, t } from '../lib/i18n.svelte';
 import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
     import Markdown from './Markdown.svelte';
@@ -16,7 +16,7 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
         question: review.findings.filter((finding) => finding.level === 'question' && finding.status !== 'stale').length,
     });
     const pendingNotes = $derived(review.notes.filter((note) => note.toAgent && !note.agentReply));
-    const checked = $derived(splitTestsLedger(review.summary?.coverage));
+    const checked = $derived(splitCoverage(review.summary?.coverage));
     const agentMessages = $derived(review.agentMessages ?? []);
     let versions = $state<{ id: number; headSha: string; createdAt: string; files: number; findings: number; additions: number; deletions: number }[]>([]);
     let question = $state('');
@@ -359,6 +359,10 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
             </div>
         </div>
         <div class="md" style="margin-top: 6px"><Markdown source={review.summary.summary} /></div>
+        {#if review.summary.assessment}
+            <div class="section-title">{t('Оценка решения', 'Solution assessment')}</div>
+            <div class="md"><Markdown source={review.summary.assessment} /></div>
+        {/if}
         {#if review.summary.changes.length}
             <div class="section-title">{t('Что изменено', 'What changed')}</div>
             <ul style="margin: 0; padding-left: 18px">
@@ -381,6 +385,12 @@ import type { CodeownersInfo, ReviewReadiness } from '../lib/types';
             <div class="section-title">{t('Тесты и сценарии', 'Tests and scenarios')}</div>
             <ul style="margin: 0; padding-left: 18px">
                 {#each checked.tests as item}<li><Markdown source={item} /></li>{/each}
+            </ul>
+        {/if}
+        {#if checked.lens.length}
+            <div class="section-title">{t('Линзы', 'Lenses')}</div>
+            <ul style="margin: 0; padding-left: 18px">
+                {#each checked.lens as item}<li><Markdown source={item} /></li>{/each}
             </ul>
         {/if}
         {#if review.summary.unknowns?.length}

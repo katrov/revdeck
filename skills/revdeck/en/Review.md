@@ -39,6 +39,7 @@ With `risk.mode: full` or no `risk`, use all steps below without shortcuts.
    ```json
    {"title": "<ticket / title>", "scope": "<base>...<branch> · <N> files · <projects>",
     "summary": "1-3 sentences: goal and approach",
+    "assessment": "solution assessment per section 11: alternatives, what gets harder, ADR",
     "changes": ["what was changed, one item per change"],
     "focus": ["what to look at: risky places, contested decisions"],
     "coverage": ["what was actually checked: files, commands, manual scenarios"],
@@ -51,7 +52,9 @@ With `risk.mode: full` or no `risk`, use all steps below without shortcuts.
    `skipped(reason)` — so "no findings" is provably "checked", file by file. When the diff adds or
    changes tests, `coverage` also carries the tests ledger — `tests: <scenario> —
    covered|partial|missing — <test file:line>` lines (section 8.6); the service rejects a summary
-   without it. If the service is unavailable, output the summary to the chat only.
+   without it. When the review is sharded, `coverage` must also carry the lens ledger — one
+   `lens: <role> — <full|i/N> — <what was done>` line per plan task — and the service rejects a
+   summary without it. If the service is unavailable, output the summary to the chat only.
 3. Read the rules from the context (`rules.markdown`). These are the documents and sections already
    selected for the changed paths. Build the change map (section 1 of `Criteria.md`) and check that
    rules were found for every path. If a path is not matched or a document is not found, say so and
@@ -136,7 +139,8 @@ With `risk.mode: full` or no `risk`, use all steps below without shortcuts.
      code, turn it into a question;
    - for a "there is a counterpart" finding, make sure the counterpart really covers the MR's case;
    - set the level by "Level calibration" (`Criteria.md`, section 12), not by feel.
-   Then produce the solution assessment (section 11) and select rule candidates (`Rules.md`).
+   Then produce the solution assessment (section 11) and select rule candidates (`Rules.md`). In a
+   multi-agent review the `design` lens supplies this block; merge its result instead of re-deriving it.
 8. Cross-check the list against existing threads by `file:line` and substance:
    - the same finding already exists in an open thread — do not add it, reference the thread in the
      final output;
@@ -188,11 +192,12 @@ Record via `revdeck_draft_findings` (CLI: `revdeck findings <N> set --file findi
 ```json
 {"findings": [{"id": "f1", "level": "blocker", "file": "<path as in diff>", "line": 42,
   "title": "brief", "body": "what is wrong and how it manifests", "comment": "ready-to-use text",
-  "rule": "docs/Architecture.md#layers"}]}
+  "rule": "docs/Architecture.md#layers", "lens": "security"}]}
 ```
 `id` is unique and stable; `level` is one of `blocker`, `major`, `minor`, `question`; `line` is the
 line number in the new file or `null`. `rule` is an optional `document#section` reference when the
-finding is grounded in a rule; it feeds rule-grounded metrics. A reference to a rule or precedent goes into `body` as the
+finding is grounded in a rule; it feeds rule-grounded metrics. `lens` is the role that raised the
+finding (provenance and per-lens metrics). A reference to a rule or precedent goes into `body` as the
 last sentence, and into `comment` in wording the author can understand without access to the skill.
 Do not prefix `comment` with the level: revdeck adds the severity marker to the published message.
 The text passes the publication check: no platform command lines, HTML comments, invisible

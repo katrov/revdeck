@@ -232,6 +232,7 @@ export class Store {
                 title TEXT NOT NULL,
                 scope TEXT NOT NULL,
                 summary TEXT NOT NULL,
+                assessment TEXT NOT NULL DEFAULT '',
                 changes_json TEXT NOT NULL,
                 focus_json TEXT NOT NULL,
                 coverage_json TEXT NOT NULL DEFAULT '[]',
@@ -258,6 +259,7 @@ export class Store {
                 note TEXT NOT NULL,
                 agent_note TEXT NOT NULL DEFAULT '',
                 rule_ref TEXT NOT NULL DEFAULT '',
+                lens TEXT NOT NULL DEFAULT '',
                 publish_error TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (review_id, id)
@@ -425,6 +427,9 @@ export class Store {
         if (!findingColumns.some((column) => text(column, 'name') === 'rule_ref')) {
             this.db.exec("ALTER TABLE findings ADD COLUMN rule_ref TEXT NOT NULL DEFAULT ''");
         }
+        if (!findingColumns.some((column) => text(column, 'name') === 'lens')) {
+            this.db.exec("ALTER TABLE findings ADD COLUMN lens TEXT NOT NULL DEFAULT ''");
+        }
         const dataColumns = this.db.prepare('PRAGMA table_info(review_data)').all() as Row[];
         if (!dataColumns.some((column) => text(column, 'name') === 'reactions_json')) {
             this.db.exec("ALTER TABLE review_data ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '[]'");
@@ -433,6 +438,9 @@ export class Store {
             this.db.exec("ALTER TABLE review_data ADD COLUMN user_json TEXT NOT NULL DEFAULT 'null'");
         }
         const summaryColumns = this.db.prepare('PRAGMA table_info(summaries)').all() as Row[];
+        if (!summaryColumns.some((column) => text(column, 'name') === 'assessment')) {
+            this.db.exec("ALTER TABLE summaries ADD COLUMN assessment TEXT NOT NULL DEFAULT ''");
+        }
         if (!summaryColumns.some((column) => text(column, 'name') === 'coverage_json')) {
             this.db.exec("ALTER TABLE summaries ADD COLUMN coverage_json TEXT NOT NULL DEFAULT '[]'");
         }
@@ -1052,6 +1060,7 @@ export class Store {
             title: text(row, 'title'),
             scope: text(row, 'scope'),
             summary: text(row, 'summary'),
+            assessment: text(row, 'assessment'),
             changes: json<string[]>(row, 'changes_json', []),
             focus: json<string[]>(row, 'focus_json', []),
             coverage: json<string[]>(row, 'coverage_json', []),
@@ -1064,10 +1073,11 @@ export class Store {
     setSummary(id: string, summary: ReviewSummary): void {
         this.db
             .prepare(
-                `INSERT INTO summaries (review_id, title, scope, summary, changes_json, focus_json, coverage_json, unknowns_json, duplicates_json, rule_candidates_json, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `INSERT INTO summaries (review_id, title, scope, summary, assessment, changes_json, focus_json, coverage_json, unknowns_json, duplicates_json, rule_candidates_json, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(review_id) DO UPDATE SET
                    title = excluded.title, scope = excluded.scope, summary = excluded.summary,
+                   assessment = excluded.assessment,
                    changes_json = excluded.changes_json, focus_json = excluded.focus_json,
                    coverage_json = excluded.coverage_json, unknowns_json = excluded.unknowns_json,
                    duplicates_json = excluded.duplicates_json, rule_candidates_json = excluded.rule_candidates_json,
@@ -1078,6 +1088,7 @@ export class Store {
                 summary.title,
                 summary.scope,
                 summary.summary,
+                summary.assessment ?? '',
                 JSON.stringify(summary.changes),
                 JSON.stringify(summary.focus),
                 JSON.stringify(summary.coverage ?? []),
@@ -1109,6 +1120,7 @@ export class Store {
             note: text(row, 'note'),
             agentNote: text(row, 'agent_note'),
             ...(text(row, 'rule_ref') ? { rule: text(row, 'rule_ref') } : {}),
+            ...(text(row, 'lens') ? { lens: text(row, 'lens') } : {}),
             publishError: text(row, 'publish_error'),
         }));
     }
@@ -1117,8 +1129,8 @@ export class Store {
         this.transaction(() => {
             this.db.prepare('DELETE FROM findings WHERE review_id = ?').run(id);
             const insert = this.db.prepare(
-                `INSERT INTO findings (review_id, id, fingerprint, level, file, line, end_line, title, body, comment, status, discussion_id, published_at, decision, note, agent_note, rule_ref, publish_error, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO findings (review_id, id, fingerprint, level, file, line, end_line, title, body, comment, status, discussion_id, published_at, decision, note, agent_note, rule_ref, lens, publish_error, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             );
             const now = new Date().toISOString();
             for (const finding of findings) {
@@ -1140,6 +1152,7 @@ export class Store {
                     finding.note,
                     finding.agentNote ?? '',
                     finding.rule ?? '',
+                    finding.lens ?? '',
                     finding.publishError,
                     now,
                 );
@@ -1151,7 +1164,7 @@ export class Store {
         this.db
             .prepare(
                 `UPDATE findings SET level = ?, file = ?, line = ?, end_line = ?, title = ?, body = ?, comment = ?,
-                   status = ?, discussion_id = ?, published_at = ?, decision = ?, note = ?, agent_note = ?, rule_ref = ?, publish_error = ?, updated_at = ?
+                   status = ?, discussion_id = ?, published_at = ?, decision = ?, note = ?, agent_note = ?, rule_ref = ?, lens = ?, publish_error = ?, updated_at = ?
                  WHERE review_id = ? AND id = ?`,
             )
             .run(
@@ -1169,6 +1182,7 @@ export class Store {
                 finding.note,
                 finding.agentNote ?? '',
                 finding.rule ?? '',
+                finding.lens ?? '',
                 finding.publishError,
                 new Date().toISOString(),
                 id,

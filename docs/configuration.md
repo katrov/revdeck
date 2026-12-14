@@ -16,7 +16,7 @@ output:
   language: auto        # auto | ru | en — language of findings and replies
 review:
   agents: 3
-  roles: [correctness, architecture, tests]
+  roles: [correctness, architecture, design, tests]
 context:
   sources: [docs/AppContext.md]   # application profile, not review rules
   maxBytes: 30000
@@ -152,7 +152,8 @@ member with `REVDECK_FEATURE=<feature id>`. Project rules are still read from ea
   quotes them verbatim.
 - This is the language of the **review output**, not of the CLI/UI interface. The interface is switched
   via `--lang ru|en`, `REVDECK_LANG`, or the toggle in the UI.
-- `revdeck init --lang en` selects the English skill and writes `REVDECK_LANG` to the MCP config.
+- `revdeck init --lang en` writes `REVDECK_LANG` to the MCP config; it selects the interface and the
+  language of the procedure served by `revdeck_skill`.
 
 ## review
 
@@ -162,13 +163,13 @@ by the harness (Claude Code subagents, DSH workflow, or another orchestrator).
 ```yaml
 review:
   agents: 3
-  roles: [correctness, architecture, tests]
+  roles: [correctness, architecture, design, tests]
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `agents` | `3` | number of independent reviewers, 1–8 |
-| `roles` | correctness, architecture, tests | roles for the reviewers; a shorter list is repeated to reach `agents` |
+| `roles` | correctness, architecture, design, tests | lens roles; each runs once, per-shard lenses on every shard, whole-diff lenses once; tasks are batched by `agents` |
 
 Available roles:
 
@@ -176,6 +177,7 @@ Available roles:
 |---|---|---|
 | `correctness` | logic, edge cases, errors, async and state | §6, §10 |
 | `architecture` | layers, responsibility, coupling, precedents, ADRs | §3–§5, §7 |
+| `design` | alternatives, architectural fit, what gets harder next, ADR | §11, §7 |
 | `tests` | coverage, assertions, missing cases, flakiness | §8 |
 | `security` | authorization, validation, secrets, injections, shell | §10 |
 | `performance` | complexity, N+1, allocations, blocking work | §10 |
@@ -220,19 +222,22 @@ for that review (the UI shows a banner, the daemon rejects mutations).
 Several MRs can be opened at once with `revdeck open 345 344 556` (or an array in `revdeck_open`); run
 a separate group per review and do not merge findings across MRs.
 
-`revdeck context <N> --role <role> --shard i/N` renders a worker context with only its files (and threads
-for those files), plus a reminder not to write findings. The MCP tool accepts the same `role` and `shard`
-arguments. The lead agent should collect the workers' JSON, deduplicate by `file:line:title`, and only
-then call `revdeck_set_summary` / `revdeck_draft_findings`.
+`revdeck context <N> --role <role> [--shard i/N]` renders a worker context with only its files (and
+threads for those files), plus a reminder not to write findings. The MCP tool accepts the same `role`
+and `shard` arguments. The daemon builds a lens plan — large diffs are auto-sharded (40 files per shard)
+and batched by `agents` — and hands it to the lead in `revdeck_context`; the lead spawns one subagent per
+plan task, collects the workers' JSON, deduplicates by `file:line:title`, and only then calls
+`revdeck_set_summary` / `revdeck_draft_findings`.
 
 A shard is a coverage unit, not an ensemble. Files are split by cohesion — a module directory stays
 together and a test file follows the shard of the file it tests — and then balanced by changed lines.
 A shard receives rules only for its own paths, sees the names of the other files without their diff, and
 must flag cross-shard contracts for the lead instead of writing them as findings. The lead runs a
-cross-cut pass over the full file list and changed public contracts and records the run axes in
-`coverage`. Replication of one lens (independent full runs) is `agents: 3, roles: [correctness]`.
-When there are fewer cohesion groups than shards, the largest group is split by file, so a test can end
-up in a different shard from its subject; the shard count is bounded by `min(32, files in the diff)`.
+cross-cut pass over the full file list and changed public contracts, and records a `lens:` ledger in
+`coverage` when the review is sharded. Replication of one lens (independent full runs) is
+`agents: 3, roles: [correctness]`. When there are fewer cohesion groups than shards, the largest group
+is split by file, so a test can end up in a different shard from its subject; the shard count is bounded
+by `min(32, files in the diff)`.
 
 ## rules
 

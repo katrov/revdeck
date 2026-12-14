@@ -217,6 +217,18 @@ class FakeTestsProvider extends FakeProvider {
     }
 }
 
+class FakeShardedProvider extends FakeProvider {
+    override async diff(): Promise<DiffFile[]> {
+        return Array.from({ length: 45 }, (_, index) => ({
+            path: `src/f${index}.ts`,
+            oldPath: `src/f${index}.ts`,
+            status: 'modified' as const,
+            binary: false,
+            hunks: [],
+        }));
+    }
+}
+
 let root: string;
 let store: Store;
 let service: ReviewService;
@@ -243,6 +255,7 @@ rules:
         store,
         providerFactory: async (ref) => {
             if (ref.number === 8) return new FakeTestsProvider(ref);
+            if (ref.number === 9) return new FakeShardedProvider(ref);
             if (!provider || provider.ref.number !== ref.number || provider.ref.project !== ref.project) provider = new FakeProvider(ref);
             return provider;
         },
@@ -412,12 +425,33 @@ rules: { sources: [AGENTS.md] }
         expect(service.getReview(review.id).summary?.coverage).toContain('tests: adds b — covered — src/list.test.ts:2 — проверяет только заглушку');
     });
 
+    it('requires a lens ledger when the review is sharded', async () => {
+        const review = await service.openReview(root, { input: 'https://gitlab.com/group/proj/-/merge_requests/9' });
+        expect(review.diff).toHaveLength(45);
+        expect(() => service.setSummary(review.id, { title: 'Big', coverage: ['src/f0.ts — прочитан'] })).toThrow(/lens:/);
+        const saved = service.setSummary(review.id, {
+            title: 'Big',
+            coverage: [
+                'src/f0.ts — прочитан',
+                'lens: correctness — 1/2 — checked',
+                'lens: correctness — 2/2 — checked',
+                'lens: architecture — full — checked',
+                'lens: design — full — alternatives',
+                'lens: tests — 1/2 — checked',
+                'lens: tests — 2/2 — checked',
+            ],
+        });
+        expect(saved.coverage).toHaveLength(7);
+        expect(service.getReview(review.id).summary?.coverage).toContain('lens: design — full — alternatives');
+    });
+
     it('stores summary and validates findings against the diff', async () => {
         const review = await open();
         service.setSummary(review.id, {
             title: 'Add b',
             scope: 'main...feature',
             summary: 'Добавляет b.',
+            assessment: 'Альтернатива — вынести в util; выбранный вариант проще, но создаёт неявную связь слоёв.',
             changes: ['b'],
             focus: ['зачем b'],
             coverage: ['src/app.ts — прочитан'],
@@ -426,6 +460,7 @@ rules: { sources: [AGENTS.md] }
             ruleCandidates: ['правило для src'],
         });
         expect(service.getReview(review.id).summary?.summary).toBe('Добавляет b.');
+        expect(service.getReview(review.id).summary?.assessment).toContain('Альтернатива — вынести в util');
         expect(service.getReview(review.id).summary).toMatchObject({
             coverage: ['src/app.ts — прочитан'],
             unknowns: ['тесты не запускались'],
@@ -577,13 +612,14 @@ rules: { sources: [AGENTS.md] }
         );
         service.setFindings(
             review.id,
-            [{ level: 'major', file: 'src/app.ts', line: 2, title: 'x', body: 'y', rule: 'AGENTS.md#review' }],
+            [{ level: 'major', file: 'src/app.ts', line: 2, title: 'x', body: 'y', rule: 'AGENTS.md#review', lens: 'security' }],
             'agent',
         );
         service.setDecisions(review.id, { [service.getReview(review.id).findings[0]!.id]: { decision: 'accept', note: 'ok' } }, 'human');
         const metrics = service.qualityMetrics();
         expect(metrics.events).toBeGreaterThan(0);
         expect(metrics.findings).toMatchObject({ total: 1, accepted: 1, withRule: 1 });
+        expect(metrics.findings.byLens).toMatchObject({ security: { total: 1, accepted: 1, rejected: 0 } });
         expect(metrics.coverage).toMatchObject({ reviewsWithCoverage: 1, coverageItems: 1, unknownItems: 1 });
         expect(metrics.process).toMatchObject({ duplicates: 0, ruleCandidates: 0 });
         expect(metrics.rates.acceptance).toBe(1);

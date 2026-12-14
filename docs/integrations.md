@@ -2,38 +2,47 @@
 
 [English](integrations.md) | [Русский](ru/integrations.md)
 
-revdeck has two portable layers and one adapter layer:
+revdeck has three portable layers and one adapter layer:
 
-- **MCP** (stdio) — the `revdeck_*` tools work in any MCP-capable client.
+- **MCP** (stdio) — the `revdeck_*` tools work in any MCP-capable client; `revdeck_skill` serves the
+  procedure documents from the installed package.
 - **CLI** — the same capabilities without MCP: `revdeck review/feedback/open/context/findings/reply/publish`.
-- **`/` command** — each harness has its own; `revdeck init` creates the right file.
+- **`/` command** — each harness has its own; `revdeck` no longer installs one — use MCP prompts or a
+  wrapper plugin where the harness provides them, and the MCP tools everywhere else.
 
-A full integration = MCP + skill (procedures) + command (entry point). Without MCP, the CLI and
-skill remain: the agent calls commands through the shell.
+MCP alone is enough: connect the server once at the user or harness level and the agent reads the
+procedures with `revdeck_skill`; no project files are required. The server instructions point the agent
+to that tool. `revdeck init` only writes `.revdeck.yml`, the `.gitignore` entries and, for Claude and
+Cursor, the project MCP entry; it does not copy the skill or command files. Without MCP, the CLI
+remains: the agent calls commands through the shell.
 
 ## Matrix
 
-| Harness | `/` command | What `init` writes |
+`init` always writes `.revdeck.yml` and the `.gitignore` entries; the table lists the project MCP config
+it adds. The skill and procedures come from the package over MCP (`revdeck_skill`) for every harness.
+
+| Harness | Project MCP config from `init` | Notes |
 |---|---|---|
-| Claude Code | `/revdeck` | `.claude/commands/revdeck.md`, `.claude/skills/revdeck/SKILL.md` → `../../../.agents/skills/revdeck/SKILL.md`, `.mcp.json` |
-| Cursor | `/revdeck` | `.cursor/commands/revdeck.md`, `.cursor/mcp.json` |
-| Codex CLI | prompt `revdeck` | `.codex/prompts/revdeck.md`; MCP in `~/.codex/config.toml` (manually) |
-| Gemini CLI | `/revdeck` | `.gemini/commands/revdeck.toml`; MCP in the Gemini settings (manually) |
-| OpenCode | `/revdeck` | `.opencode/command/revdeck.md` |
-| GitHub Copilot | prompt file | `.github/prompts/revdeck.prompt.md` |
-| DSH | plugin (see below) | `.agents/skills/revdeck/*` (including `agents/openai.yaml`) + YAML snippet in the output |
-| Universal | — | `.agents/skills/revdeck/*` (including `agents/openai.yaml`) + MCP |
+| Claude Code | `.mcp.json` | `/revdeck` requires a wrapper or an MCP prompt |
+| Cursor | `.cursor/mcp.json` | `/revdeck` requires a wrapper or an MCP prompt |
+| Codex CLI | — | MCP in `~/.codex/config.toml` (manually) |
+| Gemini CLI | — | MCP in the Gemini settings (manually) |
+| OpenCode | — | connect MCP in the harness |
+| GitHub Copilot | — | connect MCP in the harness |
+| DSH | — | YAML snippet printed for the Cordis profile; MCP prompts are unsupported |
+| Universal | — | connect any MCP client |
 
 Comment attachments are uploaded by the host daemon. GitLab uses project uploads and returns an
 absolute URL; GitHub has no public attachment API, so the editor asks for a URL instead.
 
-`revdeck init --adapters dsh,claude` explicitly enables the adapters you need. A repeated `init`
-upgrades a command file that still matches the old generated template and leaves a customized file
-alone; it does not clobber other keys in `.mcp.json`.
+`revdeck init --adapters claude,cursor` explicitly enables the adapters you need; others only print
+guidance (DSH) or do nothing. A repeated `init` only merges the `revdeck` MCP entry and never clobbers
+other keys.
 
 ## Explicit scenario commands
 
-The generated `/revdeck` command takes the mode as its first argument:
+A harness command such as `/revdeck` takes the mode as its first argument (when a wrapper or an MCP
+prompt exposes one); `revdeck init` does not install command files anymore:
 
 | Invocation | Scenario |
 |---|---|
@@ -44,13 +53,13 @@ The generated `/revdeck` command takes the mode as its first argument:
 The same verbs exist in the CLI (`revdeck review 442`, `revdeck feedback 442`) and in MCP as
 `revdeck_context` with `scenario=review|feedback`. `revdeck open` prints the matching next command when
 the platform user and the MR author are known. The scenario is not persisted: it is an argument of the
-call, not a property of the review.
+call, not a property of the review. Without a harness command, call `revdeck_skill` and the MCP tools
+directly.
 
-The skill has one canonical copy: `.agents/skills/revdeck` (including `agents/openai.yaml` for OpenAI
-harnesses). Claude gets only `.claude/skills/revdeck/SKILL.md`, a symlink to
-`../../../.agents/skills/revdeck/SKILL.md`; the procedure files stay in `.agents`. On Windows and
-filesystems without symlink support, that single file is a short shim pointing to `.agents`. Old copied
-skill directories created by an earlier `init` are replaced when they still carry `name: revdeck`.
+The skill is shipped inside the package: `skills/revdeck/<locale>/` (`SKILL.md`, `Review.md`,
+`Feedback.md`, `Feature.md`, `Criteria.md`, `Rules.md`, `Sources.md`, `LanguageRules.md`). MCP clients
+read it through `revdeck_skill`; `init` does not copy it into the repository. Older versions installed
+`.agents/skills/revdeck`, `.claude/skills/revdeck` and command files; `revdeck eject` removes those.
 
 ## MCP
 
@@ -66,7 +75,10 @@ skill directories created by an earlier `init` are replaced when they still carr
 }
 ```
 
-`init` writes `npx -y revdeck mcp` into the MCP config. Publishing over MCP
+`init` writes `npx -y revdeck mcp` into the project MCP config; a user-level connection needs no
+project files. The server instructions tell the agent to call `revdeck_skill`, which reads `SKILL.md`
+and the other procedure documents from the installed package, so they follow the revdeck version
+without re-running `init`. Publishing over MCP
 requires an `approval_id`: a human issues it in the UI or in the CLI with `--yes`, and the agent
 cannot obtain it.
 
@@ -83,6 +95,7 @@ For Claude Code, add the tools to `.claude/settings.local.json` (personal) or `.
 {
   "permissions": {
     "allow": [
+      "mcp__revdeck__revdeck_skill",
       "mcp__revdeck__revdeck_list",
       "mcp__revdeck__revdeck_status",
       "mcp__revdeck__revdeck_open",
@@ -134,9 +147,11 @@ The DSH MCP client is configured in the Cordis profile:
       REVDECK_LANG: en
 ```
 
-The tools will appear as `mcp__revdeck__*`. DSH does not support MCP prompt templates, so `/revdeck`
-requires a host command (`ctx.commands.register`) or a client action — that is a separate wrapper
-plugin. Until then, use the skill + MCP tools: the `/` slash is not required for things to work.
+The tools will appear as `mcp__revdeck__*`; the server instructions also enter the system prompt.
+DSH does not support MCP prompt templates, so `/revdeck` requires a host command
+(`ctx.commands.register`) or a client action — that is a separate wrapper plugin. Until then, use
+`revdeck_skill` to load the procedure and the MCP tools: the `/` slash is not required for things to
+work, and no skill files need to be installed into the project.
 
 ## Container and devcontainer
 
@@ -249,5 +264,5 @@ revdeck doctor
 ```
 
 Shows the binaries found, `glab`/`gh` authorization, daemon status, the paths the daemon itself
-resolves for `glab`/`gh`, and the installed adapter. In a devcontainer it checks the host daemon instead
+resolves for `glab`/`gh`, and the project MCP config. In a devcontainer it checks the host daemon instead
 of looking for `glab`/`gh` inside.

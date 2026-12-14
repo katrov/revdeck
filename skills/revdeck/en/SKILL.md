@@ -9,8 +9,9 @@ The skill is platform-agnostic: revdeck normalizes GitLab and GitHub into a sing
 Rules come from the repository, procedures come from this skill.
 
 Supporting files (`Review.md`, `Feedback.md`, `Feature.md`, `Criteria.md`, `Rules.md`, `Sources.md`,
-`LanguageRules.md`) live in `.agents/skills/revdeck/`. If this file is opened through a symlink (for example
-`.claude/skills/revdeck/SKILL.md`), resolve those names in `.agents/skills/revdeck/`.
+`LanguageRules.md`) ship with the revdeck package. In MCP, read them with the `revdeck_skill` tool
+(`file: "Review.md"`); older versions installed them into `.agents/skills/revdeck/`, and if this file is
+opened from there (including through a `.claude` symlink), resolve those names in that directory.
 
 ## Tools
 
@@ -22,6 +23,7 @@ capabilities.
 | Open a review | `revdeck_open` | `revdeck open <N\|URL>` |
 | Your own MR (feedback) | `revdeck_context scenario=feedback` | `revdeck feedback <N\|URL>` |
 | Someone else's MR (review) | `revdeck_context scenario=review` | `revdeck review <N\|URL>` |
+| Alternatives and design lens | `revdeck_context scenario=review role=design` | `revdeck design <N\|URL>` |
 | Context and rules | `revdeck_context` | `revdeck context <N>` |
 | Threads | `revdeck_threads` | `revdeck threads <N>` |
 | Diff | `revdeck_diff` | `revdeck diff <N> [--file]` |
@@ -83,23 +85,31 @@ findings on their owning review. The full procedure is in `Feature.md`.
 The context starts with a **Multi-agent review** section when `.revdeck.yml` has `review.agents > 1`.
 Act as the lead:
 
-1. Read `agents` and `roles` from the context.
-2. Spawn one subagent per role/shard if the harness supports subagents (`Task` in Claude Code, a
-   workflow in DSH, or the equivalent). Give each: `revdeck_context` with the same `scenario`, `role`
-   and `shard` from the plan, and tell it to return a JSON findings array plus a short summary. A
-   worker must **not** call `revdeck_draft_findings`, `revdeck_set_summary` or `revdeck_draft_reply`.
-3. If there is no subagent support, run the roles sequentially and keep their results separate.
+1. Read `agents`, `roles` and the **Plan** grid from the context: it lists the shard count and the
+   concrete `role@shard` tasks, already batched by the agent limit. Roles are lenses: whole-diff
+   lenses (`architecture`, `design`, `general`) are `@full`, per-shard lenses are `@i/N`. The context
+   also lists lenses added by the diff (`Lenses added by diff`) — they are already part of the plan.
+2. Spawn one subagent per plan task if the harness supports subagents (`Task` in Claude Code, a
+   workflow in DSH, or the equivalent). For a `@full` task give `revdeck_context` with the `scenario`
+   and `role` (no shard); for a `@i/N` task add `--shard i/N`. Each worker returns a JSON findings
+   array (each finding tagged with its `lens`) plus a short summary. A worker must **not** call
+   `revdeck_draft_findings`, `revdeck_set_summary` or `revdeck_draft_reply`.
+3. If there is no subagent support, run the plan tasks sequentially and keep their results separate.
 4. Shards are coverage, not a second opinion: a worker sees only its files (plus the names of the
    others), must report cross-shard contracts to you as a separate item, and must not turn them into
    findings. After collecting the JSON, run a cross-cut pass over the full file list and the changed
-   public contracts, and record the run axes in `coverage` (role, shard count, what the seam check
-   covered).
-5. Verification: before writing the final set, run one pass with `role=verifier` and give it the
-   candidates JSON. Every item gets `confirmed` / `refuted` / `needs-evidence` with a citation; drop
-   `refuted`, turn `needs-evidence` into a question, and note disagreements briefly in the summary.
-   Without subagents, run the same check yourself following the role protocol.
-6. Deduplicate by `file:line:title` (prefer the higher level), then write the final summary and findings
-   **once** as the lead. The UI shows that single merged result.
+   public contracts. When the review is sharded, record a lens ledger in `coverage` — one
+   `lens: <role> — <full|i/N> — <what was done>` line per plan task; the service rejects the summary
+   without it.
+5. Verification: when the plan marks a mandatory verifier (large or risky diff), or whenever a
+   verifier subagent is available, run one pass with `role=verifier` and give it the candidates JSON.
+   Every item gets `confirmed` / `refuted` / `needs-evidence` with a citation; drop `refuted`, turn
+   `needs-evidence` into a question, and note disagreements briefly in the summary. Without subagents,
+   run the same check yourself following the role protocol.
+6. Deduplicate by `file:line:title` (prefer the higher level). When two lenses disagree on the same
+   line, keep the higher level but record the disagreement in the agent note or summary instead of
+   silently dropping one. Then write the final summary and findings **once** as the lead. The UI shows
+   that single merged result.
 
 Several reviews can be opened in one call (`revdeck_open` accepts an array; CLI: `revdeck open 345 344
 556`). Run a separate multi-agent group per review and keep findings namespaced by review; never merge

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { appendFile, cp, lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { findRepoRoot, findConfigFile, packageRoot } from '../core/paths.js';
+import { findRepoRoot, packageRoot } from '../core/paths.js';
 import { gitRemote } from '../core/git.js';
 import { loadConfig } from '../core/config.js';
 import { redactLine } from '../core/redact.js';
@@ -92,11 +92,15 @@ export async function runInit(rootInput: string, options: InitOptions): Promise<
     await ensureGitignore(root);
     const adapters = options.adapters.length ? options.adapters : detectAdapters(root);
     const mcp = mcpServer(options.locale);
-    // Канонический скилл всегда живёт в .agents; .claude и другие харнессы ссылаются на него.
-    const canonicalSkill = await installSkill(root, options.locale);
     for (const adapter of adapters) {
-        await installAdapter(root, adapter, mcp, options.locale, canonicalSkill);
+        await installAdapter(root, adapter, mcp, options.locale);
     }
+    writers.out(
+        tr(
+            'Скилл и процедуры отдаёт MCP (инструмент revdeck_skill); файлы в проект не копируются.',
+            'The skill and procedures are served over MCP (the revdeck_skill tool); no files are copied into the project.',
+        ),
+    );
 
     if (!options.noService) {
         writers.out('');
@@ -112,124 +116,24 @@ export async function runInit(rootInput: string, options: InitOptions): Promise<
     writers.out('  revdeck ui');
 }
 
-const CANONICAL_SKILL = '.agents/skills/revdeck';
-
 interface AdapterSpec {
-    /** Создать ссылку на канонический .agents/skills/revdeck (иначе — копия на Windows). */
-    linkSkill?: boolean;
-    /** Куда дописать MCP-сервер в JSON. */
+    /** Файл проектного MCP-конфига; харнесс, читающий MCP из профиля, его не требует. */
     mcp?: string;
-    files?: { path: string; content: string | ((locale: Locale) => string) }[];
 }
 
-function commandMd(locale: Locale): string {
-    if (locale === 'ru') {
-        return `---
-description: "Ревью MR/PR: review — чужой, feedback — свой"
-argument-hint: "review <N|URL> | feedback <N|URL> | open <N|URL>"
----
-
-Режим — первый аргумент вызова:
-- \`review <N|URL>\` — чужой MR, процедура \`Review.md\` из skill revdeck;
-- \`feedback <N|URL>\` — свой MR, процедура \`Feedback.md\` из skill revdeck;
-- \`open <N|URL>\` или без режима — только открыть; сценарий определи по строке «это ваш MR» в
-  контексте, при неясности задай один вопрос.
-
-Открой ревью и получи контекст с тем же сценарием: MCP \`revdeck_context\` с
-\`scenario=review|feedback\` (CLI: \`revdeck context <N> --scenario review|feedback\`). Черновики
-замечаний и ответов записывай инструментами; публикует человек.
-`;
-    }
-    return `---
-description: "Review a MR/PR: review for someone else's, feedback for your own"
-argument-hint: "review <N|URL> | feedback <N|URL> | open <N|URL>"
----
-
-The first argument is the mode:
-- \`review <N|URL>\` — someone else's MR; follow \`Review.md\` from the revdeck skill;
-- \`feedback <N|URL>\` — your own MR; follow \`Feedback.md\` from the revdeck skill;
-- \`open <N|URL>\` or no mode — only open; infer the scenario from the "your MR" line in the context,
-  and ask once if it is unclear.
-
-Open the review and get the context with the same scenario: MCP \`revdeck_context\` with
-\`scenario=review|feedback\` (CLI: \`revdeck context <N> --scenario review|feedback\`). Write draft
-findings and replies with the tools; a human publishes them.
-`;
-}
-
-function commandToml(locale: Locale): string {
-    if (locale === 'ru') {
-        return 'description = "Ревью MR/PR: review — чужой, feedback — свой"\n' +
-            'prompt = """Режим — первый аргумент: {{args}}\n' +
-            '- review <N|URL> — чужой MR, процедура Review.md из skill revdeck;\n' +
-            '- feedback <N|URL> — свой MR, процедура Feedback.md из skill revdeck;\n' +
-            '- open <N|URL> или без режима — только открыть; сценарий определи по контексту.\n' +
-            'Открой ревью и получи контекст с тем же сценарием (revdeck_context scenario=review|feedback). ' +
-            'Черновики записывай инструментами; публикует человек."""\n';
-    }
-    return 'description = "Review a MR/PR: review for someone else\'s, feedback for your own"\n' +
-        'prompt = """The first argument is the mode: {{args}}\n' +
-        "- review <N|URL> — someone else's MR; follow Review.md from the revdeck skill;\n" +
-        '- feedback <N|URL> — your own MR; follow Feedback.md from the revdeck skill;\n' +
-        '- open <N|URL> or no mode — only open; infer the scenario from the context.\n' +
-        'Open the review and get the context with the same scenario (revdeck_context scenario=review|feedback). ' +
-        'Write drafts with the tools; a human publishes them."""\n';
-}
-
-/** Ровно то, что старые версии init писали в командные файлы. */
-function legacyCommandMd(locale: Locale): string {
-    if (locale === 'ru') {
-        return `---
-description: Открыть ревью MR/PR и разобрать замечания
----
-
-Запусти revdeck: \`revdeck context <номер>\` (или MCP-инструмент \`revdeck_context\`), затем веди
-ревью по skill revdeck. Черновики замечаний и ответов записывай инструментами; публикует человек.
-`;
-    }
-    return `---
-description: Open a MR/PR review and work through the discussion
----
-
-Run revdeck: \`revdeck context <number>\` (or the MCP tool \`revdeck_context\`), then follow the
-revdeck skill. Write draft findings and replies with the tools; a human publishes them.
-`;
-}
-
-function legacyCommandToml(locale: Locale): string {
-    if (locale === 'ru') {
-        return 'description = "Открыть ревью MR/PR и разобрать замечания"\n' +
-            'prompt = """Запусти `revdeck context <номер>` (или MCP revdeck_context) и веди ревью по skill revdeck."""\n';
-    }
-    return 'description = "Open a MR/PR review and work through the discussion"\n' +
-        'prompt = """Run `revdeck context <number>` (or MCP revdeck_context) and follow the revdeck skill."""\n';
-}
-
-function isLegacyCommandFile(content: string, adapter: string): boolean {
-    const normalize = (text: string): string => text.replace(/\r\n/g, '\n').trim();
-    const current = normalize(content);
-    const candidates = adapter === 'gemini'
-        ? [legacyCommandToml('ru'), legacyCommandToml('en')]
-        : [legacyCommandMd('ru'), legacyCommandMd('en')];
-    return candidates.some((candidate) => normalize(candidate) === current);
-}
-
+/**
+ * Скилл и процедуры отдаёт MCP (`revdeck_skill`), поэтому `init` пишет в проект
+ * только MCP-конфиг — и только для харнессов, которые читают его из файла.
+ */
 const SPECS: Record<string, AdapterSpec> = {
     agents: {},
     dsh: {},
-    claude: {
-        linkSkill: true,
-        mcp: '.mcp.json',
-        files: [{ path: '.claude/commands/revdeck.md', content: commandMd }],
-    },
-    cursor: {
-        mcp: '.cursor/mcp.json',
-        files: [{ path: '.cursor/commands/revdeck.md', content: commandMd }],
-    },
-    codex: { files: [{ path: '.codex/prompts/revdeck.md', content: commandMd }] },
-    gemini: { files: [{ path: '.gemini/commands/revdeck.toml', content: commandToml }] },
-    opencode: { files: [{ path: '.opencode/command/revdeck.md', content: commandMd }] },
-    copilot: { files: [{ path: '.github/prompts/revdeck.prompt.md', content: commandMd }] },
+    claude: { mcp: '.mcp.json' },
+    cursor: { mcp: '.cursor/mcp.json' },
+    codex: {},
+    gemini: {},
+    opencode: {},
+    copilot: {},
 };
 
 function detectAdapters(root: string): string[] {
@@ -244,38 +148,15 @@ function detectAdapters(root: string): string[] {
     return [...adapters];
 }
 
-async function installAdapter(
-    root: string,
-    adapter: string,
-    mcp: McpConfig,
-    locale: Locale,
-    canonicalSkill: string | null,
-): Promise<void> {
+async function installAdapter(root: string, adapter: string, mcp: McpConfig, locale: Locale): Promise<void> {
     const spec = SPECS[adapter];
     if (!spec) {
         writers.err(`! ${tr('неизвестный адаптер', 'unknown adapter')}: ${adapter} (${Object.keys(SPECS).join(', ')})`);
         return;
     }
-    if (spec.linkSkill && canonicalSkill) await linkSkill(root, canonicalSkill, locale);
     if (spec.mcp) await mergeMcpJson(path.join(root, spec.mcp), root, mcp);
-    for (const file of spec.files ?? []) {
-        const target = path.join(root, file.path);
-        const content = typeof file.content === 'string' ? file.content : file.content(locale);
-        if (existsSync(target)) {
-            const existing = await readFile(target, 'utf8').catch(() => null);
-            if (existing !== null && isLegacyCommandFile(existing, adapter)) {
-                await writeFile(target, content);
-                writers.out(`✔ ${path.relative(root, target)} ${tr('обновлена команда revdeck', 'revdeck command updated')}`);
-                continue;
-            }
-            writers.out(`! ${path.relative(root, target)} ${tr('уже есть: не перезаписываю', 'already exists: not overwriting')}`);
-            continue;
-        }
-        await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, content);
-        writers.out(`✔ ${path.relative(root, target)}`);
-    }
     if (adapter === 'dsh') {
+        // DSH читает MCP из профиля, поэтому вместо файла печатаем сниппет.
         writers.out(`  ${tr('DSH: подключите MCP в профиле (Cordis YAML):', 'DSH: add the MCP server to your profile (Cordis YAML):')}`);
         writers.out('    - id: mcp-revdeck');
         writers.out("      name: '@deepseek-ai/dsh-mcp-client'");
@@ -288,79 +169,6 @@ async function installAdapter(
         writers.out(`          REVDECK_LANG: ${locale}`);
         writers.out(`  ${tr('Команда /revdeck в DSH появится из плагина-обёртки; MCP-инструменты доступны сразу.', 'A /revdeck command in DSH requires a host plugin; the MCP tools are available immediately.')}`);
     }
-}
-
-/** Канонический скилл: .agents/skills/revdeck, включая agents/openai.yaml. */
-async function installSkill(root: string, locale: Locale): Promise<string | null> {
-    const source = path.join(packageRoot(), 'skills', 'revdeck', locale);
-    if (!existsSync(source)) {
-        writers.err(`! ${tr('каталог skills/revdeck не найден: пакет собран не полностью', 'skills/revdeck not found: the package is incomplete')}`);
-        return null;
-    }
-    const target = path.join(root, CANONICAL_SKILL);
-    await copySkill(source, target);
-    writers.out(`✔ ${tr('скилл', 'skill')}: ${CANONICAL_SKILL}`);
-    return target;
-}
-
-async function copySkill(source: string, target: string): Promise<void> {
-    await mkdir(target, { recursive: true });
-    for (const entry of await skillFiles(source)) {
-        const file = path.join(target, entry);
-        await mkdir(path.dirname(file), { recursive: true });
-        await cp(path.join(source, entry), file, { force: true });
-    }
-}
-
-/**
- * .claude/skills/revdeck — только SKILL.md, ссылающийся на канонический файл.
- * Процедуры остаются в .agents; старую копию каталога заменяем.
- */
-async function linkSkill(root: string, canonicalSkill: string, locale: Locale): Promise<void> {
-    const target = path.join(root, '.claude', 'skills', 'revdeck');
-    const source = path.join(canonicalSkill, 'SKILL.md');
-    const skillTarget = path.join(target, 'SKILL.md');
-    await mkdir(path.dirname(target), { recursive: true });
-    const existing = await lstat(target).catch(() => null);
-    if (existing) {
-        if (existing.isSymbolicLink()) {
-            await rm(target, { force: true });
-        } else if (existing.isDirectory() && (await isManagedSkillDir(target))) {
-            await rm(target, { recursive: true, force: true });
-        } else {
-            writers.out(`! .claude/skills/revdeck ${tr('уже есть и не похож на revdeck: не перезаписываю', 'already exists and does not look like revdeck: not overwriting')}`);
-            return;
-        }
-    }
-    await mkdir(target, { recursive: true });
-    if (process.platform === 'win32') {
-        // Симлинки на Windows требуют прав; короткий shim сохраняет только один файл.
-        const shim = locale === 'ru'
-            ? `---\nname: revdeck\ndescription: "Канонический скилл revdeck"\n---\n\nЭтот файл — shim. Полная процедура: \`.agents/skills/revdeck/SKILL.md\`; вспомогательные файлы — в \`.agents/skills/revdeck/\`.\n`
-            : `---\nname: revdeck\ndescription: "Canonical revdeck skill"\n---\n\nThis file is a shim. The full procedure is \`.agents/skills/revdeck/SKILL.md\`; supporting files are in \`.agents/skills/revdeck/\`.\n`;
-        await writeFile(skillTarget, shim);
-    } else {
-        await symlink(path.relative(target, source), skillTarget, 'file');
-    }
-    writers.out(`✔ ${tr('скилл', 'skill')}: .claude/skills/revdeck/SKILL.md -> ${CANONICAL_SKILL}/SKILL.md`);
-}
-
-async function isManagedSkillDir(dir: string): Promise<boolean> {
-    const skill = path.join(dir, 'SKILL.md');
-    if (!existsSync(skill)) return false;
-    const text = await readFile(skill, 'utf8').catch(() => '');
-    return /^name:\s*revdeck\s*$/m.test(text);
-}
-
-async function skillFiles(dir: string, prefix = ''): Promise<string[]> {
-    const entries = await readdir(path.join(dir, prefix), { withFileTypes: true });
-    const files: string[] = [];
-    for (const entry of entries) {
-        const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) files.push(...(await skillFiles(dir, relative)));
-        else if (entry.isFile()) files.push(relative);
-    }
-    return files.sort();
 }
 
 async function mergeMcpJson(file: string, root: string, mcp: McpConfig): Promise<void> {
@@ -380,6 +188,7 @@ async function mergeMcpJson(file: string, root: string, mcp: McpConfig): Promise
         : {};
     servers['revdeck'] = { ...mcp, env: { ...previousEnv, ...(mcp.env ?? {}) } };
     data.mcpServers = servers;
+    await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, `${JSON.stringify(data, null, 2)}\n`);
     writers.out(`✔ MCP: ${path.relative(root, file)}`);
 }
