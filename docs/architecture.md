@@ -154,9 +154,9 @@ documents declared in `context.sources` of each repository (`context.maxBytes` c
 ## Extension
 
 - **New platform**: implement `Provider` and add a branch in `createProvider`; nothing else changes.
-- **New harness**: `revdeck init --adapters <name>` writes the MCP config or command file and links the
-  canonical `.agents/skills/revdeck` skill.
-  Harnesses without MCP use the CLI.
+- **New harness**: `revdeck init --adapters <name>` writes the project MCP config where the harness reads
+  it from a file (Claude, Cursor). The skill and procedures are served by MCP (`revdeck_skill`) from the
+  package and are not copied into the repository; harnesses without MCP use the CLI.
 - **Rules**: `rules.map`/`rules.sources` in `.revdeck.yml`; rule packs can be distributed as a regular
   configuration file.
 - **Checks**: `checks` with argv; the agent only plans, a human runs them in the UI or host CLI;

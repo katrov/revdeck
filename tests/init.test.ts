@@ -1,22 +1,13 @@
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, readlink, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLocale } from '../src/core/locale.js';
 import { runEject } from '../src/cli/eject.js';
 import { runInit } from '../src/cli/init.js';
 
 let root: string;
-
-const LEGACY_COMMAND = `---
-description: Open a MR/PR review and work through the discussion
----
-
-Run revdeck: \`revdeck context <number>\` (or the MCP tool \`revdeck_context\`), then follow the
-revdeck skill. Write draft findings and replies with the tools; a human publishes them.
-`;
 
 beforeEach(async () => {
     setLocale('ru');
@@ -44,42 +35,55 @@ async function seed(): Promise<void> {
 describe('revdeck init', () => {
     const options = { force: false, adapters: ['claude'], noService: true, locale: 'en' as const, outputLanguage: 'en' as const };
 
-    it('keeps the canonical skill in .agents and links only SKILL.md into .claude', async () => {
+    it('writes the config and MCP entry without copying skill files into the project', async () => {
         await runInit(root, options);
 
-        expect(existsSync(path.join(root, '.agents', 'skills', 'revdeck', 'SKILL.md'))).toBe(true);
-        expect(existsSync(path.join(root, '.agents', 'skills', 'revdeck', 'Review.md'))).toBe(true);
-        expect(existsSync(path.join(root, '.agents', 'skills', 'revdeck', 'agents', 'openai.yaml'))).toBe(true);
+        expect(existsSync(path.join(root, '.revdeck.yml'))).toBe(true);
+        const mcp = JSON.parse(await readFile(path.join(root, '.mcp.json'), 'utf8')) as {
+            mcpServers: { revdeck: { command: string; args: string[]; env: Record<string, string> } };
+        };
+        expect(mcp.mcpServers.revdeck).toMatchObject({ command: 'npx', args: ['-y', 'revdeck', 'mcp'], env: { REVDECK_LANG: 'en' } });
+        expect(existsSync(path.join(root, '.agents', 'skills', 'revdeck'))).toBe(false);
+        expect(existsSync(path.join(root, '.claude', 'skills', 'revdeck'))).toBe(false);
+        expect(existsSync(path.join(root, '.claude', 'commands', 'revdeck.md'))).toBe(false);
 
-        const dir = path.join(root, '.claude', 'skills', 'revdeck');
-        const link = path.join(dir, 'SKILL.md');
-        expect((await lstat(dir)).isDirectory()).toBe(true);
-        expect((await lstat(link)).isSymbolicLink()).toBe(true);
-        expect((await readlink(link)).replaceAll('\\', '/')).toBe('../../../.agents/skills/revdeck/SKILL.md');
-        expect(existsSync(path.join(dir, 'Review.md'))).toBe(false);
-        expect(existsSync(path.join(dir, 'agents'))).toBe(false);
-        expect(existsSync(path.join(root, '.claude', 'commands', 'revdeck.md'))).toBe(true);
-        const command = await readFile(path.join(root, '.claude', 'commands', 'revdeck.md'), 'utf8');
-        const frontmatter = command.split('---')[1] ?? '';
-        expect(parseYaml(frontmatter)).toMatchObject({
-            'argument-hint': expect.stringContaining('feedback <N|URL>'),
-        });
-        expect(command).toContain('argument-hint');
-        expect(command).toContain('review <N|URL>');
-        expect(command).toContain('feedback <N|URL>');
-        expect(existsSync(path.join(root, '.mcp.json'))).toBe(true);
+        const ignore = await readFile(path.join(root, '.gitignore'), 'utf8');
+        expect(ignore).toContain('.revdeck/\n');
+        expect(ignore).toContain('.revdeck.local.yml\n');
     });
 
-    it('replaces an old copied .claude skill with a single SKILL.md link', async () => {
-        await mkdir(path.join(root, '.claude', 'skills', 'revdeck'), { recursive: true });
-        await writeFile(path.join(root, '.claude', 'skills', 'revdeck', 'SKILL.md'), '---\nname: revdeck\n---\n');
-        await writeFile(path.join(root, '.claude', 'skills', 'revdeck', 'Review.md'), 'old copy');
+    it('writes the cursor MCP config and no command file', async () => {
+        await runInit(root, { ...options, adapters: ['cursor'] });
+
+        expect(existsSync(path.join(root, '.cursor', 'mcp.json'))).toBe(true);
+        expect(existsSync(path.join(root, '.cursor', 'commands', 'revdeck.md'))).toBe(false);
+    });
+
+    it('keeps foreign MCP servers, foreign keys and the existing revdeck env', async () => {
+        await writeFile(
+            path.join(root, '.mcp.json'),
+            JSON.stringify(
+                {
+                    mcpServers: {
+                        revdeck: { command: 'npx', args: ['old'], env: { REVDECK_LANG: 'ru', EXTRA: '1' } },
+                        other: { command: 'other' },
+                    },
+                    keep: true,
+                },
+                null,
+                2,
+            ),
+        );
 
         await runInit(root, options);
 
-        const dir = path.join(root, '.claude', 'skills', 'revdeck');
-        expect((await lstat(path.join(dir, 'SKILL.md'))).isSymbolicLink()).toBe(true);
-        expect(existsSync(path.join(dir, 'Review.md'))).toBe(false);
+        const mcp = JSON.parse(await readFile(path.join(root, '.mcp.json'), 'utf8')) as {
+            keep: boolean;
+            mcpServers: Record<string, { env?: Record<string, string> }>;
+        };
+        expect(mcp.keep).toBe(true);
+        expect(mcp.mcpServers.other).toEqual({ command: 'other' });
+        expect(mcp.mcpServers.revdeck?.env).toEqual({ REVDECK_LANG: 'en', EXTRA: '1' });
     });
 
     it('writes gitlab as the default provider when the remote is not recognized', async () => {
@@ -96,21 +100,12 @@ describe('revdeck init', () => {
         expect(config).toContain('provider:\n  type: github\n');
     });
 
-    it('upgrades the old generated command file and keeps a customized one', async () => {
-        const command = path.join(root, '.claude', 'commands', 'revdeck.md');
-        await mkdir(path.dirname(command), { recursive: true });
-        await writeFile(command, LEGACY_COMMAND);
+    it('leaves an existing config alone without --force', async () => {
+        await writeFile(path.join(root, '.revdeck.yml'), 'version: 1\noutput:\n  language: ru\n');
 
         await runInit(root, options);
 
-        const upgraded = await readFile(command, 'utf8');
-        expect(upgraded).toContain('argument-hint');
-        expect(upgraded).toContain('feedback <N|URL>');
-
-        await writeFile(command, 'My custom revdeck command.\n');
-        await runInit(root, options);
-
-        expect(await readFile(command, 'utf8')).toBe('My custom revdeck command.\n');
+        expect(await readFile(path.join(root, '.revdeck.yml'), 'utf8')).toBe('version: 1\noutput:\n  language: ru\n');
     });
 });
 

@@ -27,6 +27,27 @@ describe('review roles', () => {
         expect(DEFAULT_REVIEW_ROLES).toContain('tests');
     });
 
+    it('registers design and marks whole-diff lenses', () => {
+        expect(REVIEW_ROLE_IDS).toContain('design');
+        expect(DEFAULT_REVIEW_ROLES).toContain('design');
+        const design = resolveReviewRole('design', 'en');
+        expect(design?.scope).toBe('full');
+        expect(design?.criteria).toEqual(['11', '7', '5']);
+        expect(design?.instructions).toContain('section 11');
+        expect(resolveReviewRole('architecture', 'en')?.scope).toBe('full');
+        expect(resolveReviewRole('verifier', 'en')?.scope).toBe('full');
+        expect(resolveReviewRole('correctness', 'en')?.scope).toBe('shard');
+    });
+
+    it('gives every domain lens a protocol that tags the lens', () => {
+        for (const id of ['security', 'performance', 'data', 'api', 'dependencies', 'observability', 'build', 'privacy', 'ux', 'concurrency', 'docs', 'compatibility']) {
+            const role = resolveReviewRole(id, 'en');
+            expect(role?.instructions).toBeTruthy();
+            expect(role?.instructions).toContain('lens');
+            expect(resolveReviewRole(id, 'ru')?.instructions).toContain('file:line');
+        }
+    });
+
     it('returns null for an unknown role', () => {
         expect(resolveReviewRole('nope', 'en')).toBeNull();
     });

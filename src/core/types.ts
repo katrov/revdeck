@@ -201,6 +201,8 @@ export interface Finding {
     comment: string;
     /** Документ/секция правила, на котором основано замечание (для метрик). */
     rule?: string;
+    /** Линза, поднявшая замечание (для метрик и provenance). */
+    lens?: string;
     status: FindingStatus;
     discussionId: string | null;
     publishedAt: string | null;
@@ -216,6 +218,8 @@ export interface ReviewSummary {
     title: string;
     scope: string;
     summary: string;
+    /** Оценка решения: альтернативы, что усложнится, нужен ли ADR (§11 Criteria.md). */
+    assessment?: string;
     changes: string[];
     focus: string[];
     /** Что реально проверено: файлы, команды, ручные сценарии. */

@@ -134,9 +134,10 @@ In a repository:
 
 ```bash
 cd /path/to/repo
-revdeck init          # .revdeck.yml, skill for your harnesses, MCP config
-revdeck doctor        # node, glab/gh auth, daemon, adapters
+revdeck init          # .revdeck.yml, project MCP config (the skill comes from the package)
+revdeck doctor        # node, glab/gh auth, daemon, project MCP config
 revdeck review 42     # someone else's MR: context, rules, review
+revdeck design 42     # alternatives & design lens: architecture, decisions, options
 revdeck feedback 42   # your own MR: work through the discussion
 revdeck open 42       # just load an MR/PR without a scenario
 revdeck ui            # open the local UI
@@ -144,12 +145,24 @@ revdeck ui            # open the local UI
 
 `init` writes `provider.type` from the git remote and falls back to `gitlab` when the host is not
 recognized (typical for self-hosted GitLab). Override it with `--provider gitlab|github|auto`.
-It never overwrites an existing config without `--force`, and it merges `.mcp.json` instead of
-replacing it. `revdeck eject` is the inverse: it removes the config, installed skills and command files,
-the `revdeck` MCP entry and the local `.revdeck/` cache, leaving foreign files and other MCP servers
-untouched. It only shows the plan by default; add `--yes` to apply (`--keep-config` keeps
-`.revdeck.yml`). Auto-start on login: `revdeck daemon install` (systemd user unit on Linux, launchd
-plist on macOS). Use a global install for this — an `npx` cache path can be evicted.
+It never overwrites an existing config without `--force`. Its only project artifacts are `.revdeck.yml`,
+the `.gitignore` entries and the project MCP config (`.mcp.json` or `.cursor/mcp.json`), merged rather than
+replaced; the skill and procedure documents are not copied — they come from the package over MCP. `revdeck
+eject` removes the config, the `revdeck` MCP entry, the local `.revdeck/` cache and any skill/command
+files left by older versions, leaving foreign files and other MCP servers untouched. It only shows the
+plan by default; add `--yes` to apply (`--keep-config` keeps `.revdeck.yml`). Auto-start on login:
+`revdeck daemon install` (systemd user unit on Linux, launchd plist on macOS). Use a global install for
+this — an `npx` cache path can be evicted.
+
+**MCP-only setup.** Procedures travel through the MCP server: connect it once at the user or harness
+level (`npx -y revdeck mcp`) and nothing has to be copied into the repository. The server instructions
+tell the agent to call `revdeck_skill`, which serves `SKILL.md`, `Review.md`, `Feedback.md` and the
+other procedure files from the installed package, so the prose tracks the revdeck version without
+re-running `init`. A project `.revdeck.yml` is optional: rules are auto-discovered and the provider
+comes from the git remote (a self-hosted host whose name does not identify GitLab/GitHub still needs
+`provider.type` in `.revdeck.yml`). `revdeck init` adds the config and, for Claude/Cursor, the project MCP
+entry; it no longer copies the skill or command files. `revdeck eject --yes --keep-config` removes
+those legacy files from an existing repository.
 
 If `glab` works in the shell but the UI refresh fails with `spawn glab ENOENT`, the daemon has a
 different `PATH` (systemd/launchd often do). Run `revdeck doctor`; it shows the path resolved by the
@@ -165,8 +178,9 @@ The product is bilingual (Russian and English), and the two languages are indepe
 - **Review output** (findings, replies, summary): `output.language: auto | ru | en` in `.revdeck.yml`.
   `auto` follows the language of the MR description and threads, so a Russian team can review an
   English repo and still get Russian comments (or the other way round).
-- **Skill**: `revdeck init --lang en` installs the English procedure; without the flag init follows
-  `REVDECK_LANG`/the system locale and defaults to English.
+- **Skill**: served by MCP, `revdeck_skill` follows the MCP server's `REVDECK_LANG`; `revdeck init`
+  writes that value into the project MCP config. Without the variable the system locale is used and
+  English is the default.
 - **Project rules** can be written in any language: revdeck reads UTF-8 documents and matches headings
   (including Cyrillic) without translation. Rules are quoted as-is.
 
@@ -181,15 +195,16 @@ Russian READMEs live in this repository; translation fixes are welcome.
 
 | Command | What it does |
 |---|---|
-| `revdeck init [--provider gitlab/github/auto]` | config, harness adapters, MCP |
-| `revdeck eject [--yes]` | remove revdeck-owned config, adapters and MCP entry |
+| `revdeck init [--provider gitlab/github/auto]` | config and project MCP config (the skill comes from the package) |
+| `revdeck eject [--yes]` | remove revdeck-owned config, MCP entry and legacy adapter files |
 | `revdeck devcontainer [--write]` | mount the host daemon socket/state into a devcontainer |
-| `revdeck doctor` | environment, `glab`/`gh` auth, daemon, adapters |
+| `revdeck doctor` | environment, `glab`/`gh` auth, daemon, project MCP config |
 | `revdeck projects [add <path>]` | projects, their roots and review counts; register a repository |
 | `revdeck list [--all] [--remote]` | reviews of the current project, or all projects with `--all` |
 | `revdeck feature …` | list/create/add/remove/context/update/archive/delete features |
 | `revdeck review <N\|URL>` | review someone else's MR: context, rules, diff |
 | `revdeck feedback <N\|URL>` | work through findings on your own MR: threads, fixes, replies |
+| `revdeck design <N\|URL>` | the alternatives & design lens: architecture, accepted decisions, options |
 | `revdeck open <N\|URL>` | load a review without a scenario; suggests review or feedback |
 | `revdeck review --local [--base <ref>]` | review the current branch against its base, without an MR |
 | `revdeck report --local [--out <file>] [--ui]` | markdown report for a local review plus a UI link |
@@ -317,17 +332,16 @@ revdeck has two review procedures, and the command now names the scenario explic
 
 ```bash
 revdeck review 42     # someone else's MR: Review.md
+revdeck design 42     # the "alternatives & design" lens over someone else's MR (§11)
 revdeck feedback 42   # your own MR: Feedback.md
 revdeck open 42       # only load; the scenario stays open
 ```
 
-The same verbs work in the harness command: `/revdeck review 42` and `/revdeck feedback 42`. The
-generated command file routes the first argument, and `revdeck_context` / `revdeck context` with
-`--scenario review|feedback` carries the same choice into the agent context. The context marks whether
-the MR belongs to you (`your MR` / `someone else's MR`), so `open` can suggest the matching command when
-the platform user is known. The scenario is client-side: it is not stored in the review, the daemon or
-the database. Existing projects get the new router by rerunning `revdeck init`; a command file you have
-customized is left alone.
+The same verbs work in a harness command (`/revdeck review 42`) and in `revdeck_context` / `revdeck context`
+with `--scenario review|feedback`, which carries the choice into the agent context. The context marks
+whether the MR belongs to you (`your MR` / `someone else's MR`), so `open` can suggest the matching
+command when the platform user is known. The scenario is client-side: it is not stored in the review,
+the daemon or the database. The procedure text comes from `revdeck_skill`.
 
 ## Reviewing your branch without an MR
 
@@ -359,27 +373,41 @@ Configure independent reviewers in `.revdeck.yml`:
 ```yaml
 review:
   agents: 3
-  roles: [correctness, architecture, tests]
+  roles: [correctness, architecture, design, tests]
 ```
 
-The lead agent reads this plan from `revdeck_context`, starts one subagent per role/shard, and gives each
-`revdeck context <N> --scenario review|feedback --role <role> --shard i/N` (the MCP tool takes the same
-`scenario`, `role` and `shard`). Workers
-return findings as JSON and do not write to revdeck; the lead deduplicates by `file:line:title` and writes
-the final summary/findings once.
+The daemon builds a deterministic lens plan and hands it to the lead in `revdeck_context`: roles are
+lenses, not slots. Per-shard lenses (`correctness`, `tests`, `security`, …) run on every shard;
+whole-diff lenses (`architecture`, `design`, `general`) run once over the full file list. Large diffs
+are split automatically (40 files per shard), and the plan is batched by `agents`, so a 300-file MR
+becomes a concrete grid of tasks instead of one overloaded pass. Lenses are also picked from the diff:
+migrations pull in `data`, auth/payments pull in `security`, OpenAPI/proto pull in `api` +
+`compatibility`, lockfiles pull in `dependencies`, CI/Dockerfile pull in `build`, UI/i18n pull in `ux`.
+The lead spawns one subagent per task — `revdeck context <N> --scenario review|feedback --role <role>
+[--shard i/N]` — collects JSON, deduplicates by `file:line:title`, and writes the final
+summary/findings once. Large or risky diffs mark a mandatory verifier pass after collecting candidates.
 
 A shard is a coverage unit, not an ensemble. Files are grouped by cohesion (module directory, a file with
 its test), a shard gets rules only for its own paths, and it sees the names of the other files without
 their diff. No worker sees the seams, so the lead runs a cross-cut pass over the full file list and the
-changed public contracts, and records the run axes in `coverage`. Independent runs of the same lens
-(replication) are configured as `agents: 3, roles: [correctness]`.
+changed public contracts. When the review is sharded, the lead must record a `lens:` ledger in `coverage`
+— one `lens: <role> — <full|i/N>` line per plan task — and the daemon rejects a summary without it.
+Independent runs of the same lens (replication) are configured as `agents: 3, roles: [correctness]`.
 
-Built-in roles: `correctness`, `architecture`, `tests`, `security`, `performance`, `compatibility`,
-`docs`, `concurrency`, `ux`, `data`, `api`, `dependencies`, `observability`, `build`, `privacy`,
-`general`. The separate `verifier` role is invoked by the lead ad hoc with the candidates JSON and
-confirms or refutes each finding; it is not part of the default plan. Default is three agents with
-correctness, architecture and tests. A role list shorter than `agents` is repeated. Custom roles with a title, description, criteria and instructions live in
-`review.customRoles`.
+Built-in roles: `correctness`, `architecture`, `design`, `tests`, `security`, `performance`,
+`compatibility`, `docs`, `concurrency`, `ux`, `data`, `api`, `dependencies`, `observability`, `build`,
+`privacy`, `general`. The separate `verifier` role is invoked by the lead ad hoc with the candidates JSON
+and confirms or refutes each finding; it is not part of the default plan. Default is three agents with
+correctness, architecture, design and tests (batched). Custom roles with a title, description, criteria
+and instructions live in `review.customRoles`.
+
+The `design` role is the alternatives lens: it answers section 11 — which alternatives existed in the
+code, why the chosen one is better or worse, what gets harder next, whether an ADR is needed — from both
+a defender's and an attacker's position. A clearly better alternative is a `major` finding, a debatable
+one a `question`; the assessment itself is a separate block, not a findings list.
+
+Every lens has a protocol (what to check and how to report), and every finding carries its `lens` so
+`revdeck metrics` shows which lens catches what and how often those findings are accepted or rejected.
 
 The `tests` role is a scenario pass, not a presence check: for every changed behavior it names the
 scenario (`input → observable result`) and the test that asserts it, and returns ledger lines
@@ -457,10 +485,11 @@ otherwise it can start a second daemon inside the container.
 }
 ```
 
-Tools: `revdeck_status`, `revdeck_list`, `revdeck_open`, `revdeck_context`, `revdeck_threads`,
+Tools: `revdeck_skill`, `revdeck_status`, `revdeck_list`, `revdeck_open`, `revdeck_context`, `revdeck_threads`,
 `revdeck_diff`, `revdeck_rules`, `revdeck_checks`, `revdeck_draft_reply`, `revdeck_draft_findings`,
 `revdeck_set_summary`, `revdeck_notes`, `revdeck_messages`, `revdeck_feature`, `revdeck_feature_note`,
-`revdeck_publish_preview`, `revdeck_publish`.
+`revdeck_publish_preview`, `revdeck_publish`. `revdeck_skill` loads the procedure documents from the
+package; the server instructions point the agent to it.
 
 Publishing requires an `approval_id` created by the human UI or the host CLI. The agent bridge has no
 `publish.approve`, and the MCP tool does not create one. Prompts `review-mr`, `close-feedback` and

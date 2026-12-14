@@ -110,6 +110,7 @@ describe('local review', () => {
                 title: 'Pagination',
                 scope: 'main...feat/pagination · 2 files',
                 summary: 'Adds a b export and an empty list.',
+                assessment: 'An alternative was a paged list; the simpler export is fine for now.',
                 changes: ['app.ts: new export'],
                 coverage: ['read the diff', 'tests: pagination — covered — list.ts:3 — size and empty list'],
                 unknowns: ['no tests'],
@@ -130,6 +131,8 @@ describe('local review', () => {
         expect(markdown).toContain('Adds a b export');
         expect(markdown).toContain('### Tests and scenarios');
         expect(markdown).toContain('tests: pagination — covered — list.ts:3 — size and empty list');
+        expect(markdown).toContain('### Solution assessment');
+        expect(markdown).toContain('a paged list');
         expect(markdown).toContain('Platform threads, reactions, CI checks, approvals and merge status are unavailable');
         expect(markdown).toContain('Findings were not published to GitLab/GitHub');
     });

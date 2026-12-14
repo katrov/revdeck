@@ -12,6 +12,8 @@ export interface QualityMetrics {
         pending: number;
         published: number;
         withRule: number;
+        /** Находки по линзам: какая линза что поймала. */
+        byLens: Record<string, { total: number; accepted: number; rejected: number }>;
     };
     rates: {
         acceptance: number | null;

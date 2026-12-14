@@ -134,7 +134,7 @@ function parse(argv: string[]): { values: Values; positionals: string[] } {
 
 const HELP_RU = `revdeck ${VERSION} — ревью GitLab/GitHub для людей и агентов
 
-  revdeck init            настроить проект: .revdeck.yml, адаптеры, MCP [--provider gitlab|github|auto]
+  revdeck init            настроить проект: .revdeck.yml, MCP-конфиг [--provider gitlab|github|auto]
   revdeck eject           удалить revdeck из проекта (--yes; --keep-config)
   revdeck devcontainer    подключить devcontainer к демону хоста (--write; путь хоста в REVDECK_HOST_ROOT)
   revdeck doctor          проверить окружение и доступы
@@ -148,6 +148,7 @@ const HELP_RU = `revdeck ${VERSION} — ревью GitLab/GitHub для люде
   revdeck review --local [--base <ветка>]  ревью текущей ветки без MR
   revdeck report --local|--review <id> [--out <файл>] [--ui]  markdown-отчёт по ревью
   revdeck feedback <N>    замечания к своему MR: треды, правки, ответы
+  revdeck design <N>      линза «альтернативы и решение»: архитектура, принятые решения, варианты
   revdeck open <url|N...>  только открыть одно или несколько ревью
   revdeck ui [N]          ссылка на локальный интерфейс
   revdeck context <N>     контекст для агента: правила, diff, треды [--scenario review|feedback] [--role <роль>] [--shard i/N]
@@ -179,7 +180,7 @@ const HELP_RU = `revdeck ${VERSION} — ревью GitLab/GitHub для люде
 прогоны проверок агент читает, но не запускает; паспорт ревью формирует человек на хосте.`;
 const HELP_EN = `revdeck ${VERSION} — code review for GitLab/GitHub, for humans and agents
 
-  revdeck init            set up a project: .revdeck.yml, adapters, MCP [--provider gitlab|github|auto]
+  revdeck init            set up a project: .revdeck.yml, MCP config [--provider gitlab|github|auto]
   revdeck eject           remove revdeck from the project (--yes; --keep-config)
   revdeck devcontainer    connect a devcontainer to the host daemon (--write; host path in REVDECK_HOST_ROOT)
   revdeck doctor          check the environment and access
@@ -193,6 +194,7 @@ const HELP_EN = `revdeck ${VERSION} — code review for GitLab/GitHub, for human
   revdeck review --local [--base <ref>]  review the current branch without an MR
   revdeck report --local|--review <id> [--out <file>] [--ui]  markdown report for a review
   revdeck feedback <N>    work through feedback on your own MR: threads, fixes, replies
+  revdeck design <N>      the "alternatives and design" lens: architecture, accepted decisions, options
   revdeck open <url|N...>  only open one or more reviews
   revdeck ui [N]          link to the local UI
   revdeck context <N>     agent context: rules, diff, threads [--scenario review|feedback] [--role <role>] [--shard i/N]
@@ -323,6 +325,8 @@ async function main(): Promise<void> {
             return report(root, values);
         case 'feedback':
             return context(root, positionals[0], withScenario(values, 'feedback'));
+        case 'design':
+            return context(root, positionals[0], { ...withScenario(values, 'review'), role: 'design' });
         case 'stats':
         case 'analytics':
             return stats(positionals[0], values);
@@ -1435,7 +1439,7 @@ async function metrics(project: string | undefined, values: Values): Promise<voi
             from: string;
             to: string;
             reviews: { total: number; open: number; merged: number; closed: number };
-            findings: { total: number; accepted: number; rejected: number; published: number; withRule: number };
+            findings: { total: number; accepted: number; rejected: number; published: number; withRule: number; byLens: Record<string, { total: number; accepted: number; rejected: number }> };
             rates: { acceptance: number | null; publish: number | null; ruleGrounded: number | null };
             coverage: { reviewsWithCoverage: number; coverageItems: number };
             timing: { medianTimeToFirstFindingMs: number | null; medianCycleTimeMs: number | null };
@@ -1446,6 +1450,11 @@ async function metrics(project: string | undefined, values: Values): Promise<voi
         writers.out(`${data.from} … ${data.to} · ${data.events} events`);
         writers.out(`reviews: ${data.reviews.total} (open ${data.reviews.open}, merged ${data.reviews.merged}, closed ${data.reviews.closed})`);
         writers.out(`findings: ${data.findings.total}, accepted ${data.findings.accepted}, rejected ${data.findings.rejected}, published ${data.findings.published}, with rule ${data.findings.withRule}`);
+        const lensLine = Object.entries(data.findings.byLens ?? {})
+            .sort((left, right) => right[1].total - left[1].total)
+            .map(([lens, item]) => `${lens}: ${item.total} (${item.accepted}a/${item.rejected}r)`)
+            .join(' · ');
+        if (lensLine) writers.out(`lenses: ${lensLine}`);
         writers.out(`acceptance ${pct(data.rates.acceptance)} · publish ${pct(data.rates.publish)} · rule-grounded ${pct(data.rates.ruleGrounded)}`);
         writers.out(`coverage: ${data.coverage.reviewsWithCoverage} reviews / ${data.coverage.coverageItems} items`);
         writers.out(`median time to first finding ${duration(data.timing.medianTimeToFirstFindingMs)} · cycle ${duration(data.timing.medianCycleTimeMs)}`);
@@ -1823,11 +1832,25 @@ async function doctor(root: string): Promise<void> {
     }
 
     const { existsSync } = await import('node:fs');
-    const skill =
-        existsSync(path.join(root, '.agents', 'skills', 'revdeck', 'SKILL.md')) ||
-        existsSync(path.join(root, '.claude', 'skills', 'revdeck', 'SKILL.md')) ||
-        existsSync(path.join(root, '.cursor', 'commands', 'revdeck.md'));
-    rows.push(['adapter', skill ? 'ok' : 'warn', skill ? tr('установлен', 'installed') : tr('нет: revdeck init', 'missing: revdeck init')]);
+    const { readFile } = await import('node:fs/promises');
+    let mcp = false;
+    for (const name of ['.mcp.json', path.join('.cursor', 'mcp.json')]) {
+        const file = path.join(root, name);
+        if (!existsSync(file)) continue;
+        try {
+            const data = JSON.parse(await readFile(file, 'utf8')) as { mcpServers?: Record<string, unknown> };
+            if (data.mcpServers && 'revdeck' in data.mcpServers) mcp = true;
+        } catch {
+            // Повреждённый JSON не должен ломать остальные проверки doctor.
+        }
+    }
+    rows.push([
+        'mcp',
+        mcp ? 'ok' : 'warn',
+        mcp
+            ? tr('проектный MCP-конфиг', 'project MCP config')
+            : tr('нет в проекте: revdeck init или MCP на уровне пользователя', 'not in the project: revdeck init or a user-level MCP config'),
+    ]);
 
     for (const [name, status, detail] of rows) for (const line of doctorLines(name, status, detail)) writers.out(line);
     if (!host) {

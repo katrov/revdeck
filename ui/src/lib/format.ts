@@ -23,12 +23,15 @@ export function plainText(value: string): string {
         .replace(/^>\s?/gm, '');
 }
 
-/** Реестр тестов (`tests:`-строки в coverage) показывается отдельным блоком. */
-export function splitTestsLedger(lines: string[] | undefined): { coverage: string[]; tests: string[] } {
+/** Реестры тестов (`tests:`) и линз (`lens:`) в coverage показываются отдельными блоками. */
+export function splitCoverage(lines: string[] | undefined): { coverage: string[]; tests: string[]; lens: string[] } {
     const coverage: string[] = [];
     const tests: string[] = [];
+    const lens: string[] = [];
     for (const line of lines ?? []) {
-        (/^\s*tests:/i.test(line) ? tests : coverage).push(line);
+        if (/^\s*tests:/i.test(line)) tests.push(line);
+        else if (/^\s*lens:/i.test(line)) lens.push(line);
+        else coverage.push(line);
     }
-    return { coverage, tests };
+    return { coverage, tests, lens };
 }

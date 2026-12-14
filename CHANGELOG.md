@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- MCP-only setup: the server instructions now point the agent to the new `revdeck_skill` tool, which
+  serves `SKILL.md` and the other procedure documents from the installed package. Connecting the MCP
+  server is enough for the agent workflow; `revdeck_context` names the tool for the current scenario,
+  and the skill documents in en/ru point to it too.
+- A `design` role (the alternatives lens, Criteria.md §11) is now part of the default plan: it judges
+  the solution as a whole from both a defender's and an attacker's position — which alternatives
+  existed in the code, why the chosen one is better or worse, what gets harder next, whether an ADR
+  is needed — and returns the assessment as a block rather than a findings list. Roles now carry a
+  `scope`: whole-diff lenses (`architecture`, `design`, `general`, `verifier`) run once, per-shard
+  lenses run on every shard.
+- The daemon now builds a deterministic lens plan for multi-agent reviews instead of cycling roles to
+  fill the agent count: large diffs are auto-sharded (40 files per shard) and the `role × shard` task
+  grid is batched by `agents`, so a 300+ file MR becomes a concrete fan-out plan in `revdeck_context`.
+  Sharded reviews must record a `lens:` ledger in `coverage` — one `lens: <role> — <full|i/N>` line
+  per plan task — and the daemon rejects a summary without it. The ledger is rendered as a **Lenses**
+  block in the UI, the markdown report, `revdeck evidence` and the agent context.
+- `revdeck design <N>` runs a focused alternatives/design pass: a single whole-diff lens (§11, §7,
+  §5) that judges architecture and accepted decisions and proposes options from a defender's and an
+  attacker's position. The assessment persists in a new `assessment` field of the summary, rendered in
+  the UI, the markdown report, `revdeck evidence`, the published summary and the agent context, with
+  clearly better alternatives surfaced as `major` and debatable ones as `question` findings.
+- Every lens now carries a protocol, not just a focus: `security`, `performance`, `compatibility`,
+  `docs`, `concurrency`, `ux`, `data`, `api`, `dependencies`, `observability`, `build` and `privacy`
+  each got a checklist that says what to check and how to report (findings with `file:line`, a
+  scenario and a `lens` tag, plus a short summary for the lead).
+- Lenses are auto-selected from the diff: migrations pull in `data`, auth/payments `security`,
+  OpenAPI/proto `api`+`compatibility`, lockfiles `dependencies`, CI/Dockerfile `build`, UI/i18n `ux`
+  — appended to the configured roles and shown in the context as "lenses added by diff".
+- Findings carry a `lens` field for provenance; `revdeck metrics` reports a per-lens breakdown (what
+  each lens catches and its acceptance), and the lead records lens disagreements instead of silently
+  dropping one. Large or risky diffs mark a mandatory verifier pass after collecting candidates.
+
+### Changed
+
+- `revdeck init` is now minimal: it writes `.revdeck.yml`, the `.gitignore` entries and, for Claude and
+  Cursor, the project MCP entry. It no longer copies the skill into `.agents`/`.claude`, links
+  `.claude/skills/revdeck/SKILL.md`, or generates `/revdeck` command/prompt files; procedures come from
+  `revdeck_skill`. `revdeck eject` still removes those legacy files, and `revdeck doctor` reports the
+  project MCP config instead of installed adapter files.
+
 ## [0.21.0] - 2026-12-11
 
 ### Added

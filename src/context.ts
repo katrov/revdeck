@@ -5,7 +5,9 @@ import type { CheckRun } from './core/types.js';
 import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, roleCriteriaText, type ResolvedReviewRole } from './core/review-roles.js';
 import { shardPaths } from './core/shard.js';
 import { headTailLines } from './core/clip.js';
-import { splitTestsLedger } from './core/tests-ledger.js';
+import { splitCoverage } from './core/lens-ledger.js';
+import { planReview, taskShardLabel } from './core/review-plan.js';
+import { detectLenses } from './core/lens-detect.js';
 import { isOwnReview, suggestedScenario as detectSuggestedScenario, type ReviewScenario } from './core/scenario.js';
 import { classifyFile, isLockFile } from './core/glob.js';
 
@@ -55,11 +57,24 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         : effectiveRoleIds(agents, planRoles as unknown as string[])
               .map((id) => resolveReviewRole(id, language))
               .filter((role): role is ResolvedReviewRole => Boolean(role));
+    // Линзы по составу diff: миграции → data, auth → security и т.д.
+    const detected = detectLenses(review.files).filter((id) => !roles.some((role) => role.id === id));
+    for (const id of detected) {
+        const role = resolveReviewRole(id, language);
+        if (role) roles.push(role);
+    }
     // Верификатор вызывается лидом ad hoc и может не входить в настроенный план ролей.
     const selectedRole = options.role
         ? (roles.find((role) => role.id === options.role) ?? resolveReviewRole(options.role, language) ?? undefined)
         : undefined;
     if (options.role && !selectedRole) throw new Error(`unknown review role: ${options.role}`);
+    const plan = planReview({
+        roles,
+        files: review.files.length,
+        changedLines: (review.stats?.additions ?? 0) + (review.stats?.deletions ?? 0),
+        risk: review.risk?.level ?? 'medium',
+        agents,
+    });
     const shardCount = options.shard?.count ?? 1;
     const shardIndex = options.shard?.index ?? 1;
     const shardSet = shardCount > 1 ? shardPaths(review.files, shardIndex, shardCount) : null;
@@ -206,20 +221,20 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         push(
             local
                 ? t(
-                      'Процедура: `Feedback.md` из skill revdeck. Сверьте diff с базой, отметьте незакоммиченное и разберите найденные замечания; отчёт собирает человек.',
-                      'Procedure: `Feedback.md` from the revdeck skill. Check the diff against the base, note uncommitted changes and work through the findings; the human builds the report.',
+                      'Процедура: `Feedback.md` из skill revdeck (MCP: `revdeck_skill` file=`Feedback.md`). Сверьте diff с базой, отметьте незакоммиченное и разберите найденные замечания; отчёт собирает человек.',
+                      'Procedure: `Feedback.md` from the revdeck skill (MCP: `revdeck_skill` file=`Feedback.md`). Check the diff against the base, note uncommitted changes and work through the findings; the human builds the report.',
                   )
                 : t(
-                      'Процедура: `Feedback.md` из skill revdeck. Сначала сверьте рабочую ветку с MR, затем разберите открытые треды и комментарии к строкам.',
-                      'Procedure: `Feedback.md` from the revdeck skill. First verify the working branch matches the MR, then work through open threads and line comments.',
+                      'Процедура: `Feedback.md` из skill revdeck (MCP: `revdeck_skill` file=`Feedback.md`). Сначала сверьте рабочую ветку с MR, затем разберите открытые треды и комментарии к строкам.',
+                      'Procedure: `Feedback.md` from the revdeck skill (MCP: `revdeck_skill` file=`Feedback.md`). First verify the working branch matches the MR, then work through open threads and line comments.',
                   ),
         );
         push('');
     } else if (options.scenario === 'review') {
         push(`## ${t('Сценарий: ревью чужого MR', "Scenario: reviewing someone else's MR")}`);
         push(t(
-            'Процедура: `Review.md` из skill revdeck. Начните с описания и diff, проверяйте правила проекта и подтверждайте каждое замечание кодом.',
-            'Procedure: `Review.md` from the revdeck skill. Start from the description and diff, apply project rules, and back every finding with code.',
+            'Процедура: `Review.md` из skill revdeck (MCP: `revdeck_skill` file=`Review.md`). Начните с описания и diff, проверяйте правила проекта и подтверждайте каждое замечание кодом.',
+            'Procedure: `Review.md` from the revdeck skill (MCP: `revdeck_skill` file=`Review.md`). Start from the description and diff, apply project rules, and back every finding with code.',
         ));
         push('');
     }
@@ -227,10 +242,14 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         push(`## ${t('Многоагентное ревью', 'Multi-agent review')}`);
         push(`${t('Агентов', 'Agents')}: ${agents}`);
         push(`${t('Роли', 'Roles')}: ${roles.map((role) => role.title).join(', ')}`);
+        if (detected.length) {
+            push(t(`Линзы по составу diff: ${detected.join(', ')}`, `Lenses added by diff: ${detected.join(', ')}`));
+        }
         if (selectedRole) {
             push(`### ${t('Роль', 'Role')}: ${selectedRole.title}`);
             if (selectedRole.criteria.length) push(`${t('Критерии', 'Criteria')}: Criteria.md ${roleCriteriaText(selectedRole)}`);
             push(`${t('Фокус', 'Focus')}: ${selectedRole.description}`);
+            if (selectedRole.scope === 'full') push(t('Линза смотрит весь diff целиком, без шарда.', 'This lens reviews the whole diff, without a shard.'));
             if (selectedRole.instructions) push(`${t('Инструкции', 'Instructions')}: ${selectedRole.instructions}`);
         }
         if (shardCount > 1) {
@@ -250,14 +269,31 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
                 ));
             }
         } else {
+            push(`${t('План', 'Plan')}: ${plan.tasks.length} ${t('задач', 'tasks')} · ${plan.shards} ${t('шардов', 'shards')}.`);
+            for (const batch of plan.batches) {
+                const list = batch.map((task) => `\`${task.role}@${taskShardLabel(task, plan.shards)}\``).join(', ');
+                push(`- ${t('батч', 'batch')}: ${list}`);
+            }
             push(t(
-                'Ты лид-агент: запусти по одному субагенту на роль и шард, передай каждому `revdeck_context --role <role> --shard i/N`, собери JSON, убери дубли по file:line:title и только потом запиши итоговые findings и summary.',
-                'You are the lead agent: spawn one subagent per role and shard, give each `revdeck_context --role <role> --shard i/N`, collect JSON, deduplicate by file:line:title, and only then write the final findings and summary.',
+                'Ты лид-агент: запусти по одному субагенту на задачу плана. Линзам full передавай `revdeck_context --role <role>`, остальным — `revdeck_context --role <role> --shard i/N`. Собери JSON, убери дубли по file:line:title и только потом запиши итоговые findings и summary.',
+                'You are the lead agent: spawn one subagent per plan task. For full lenses pass `revdeck_context --role <role>`, for the rest `revdeck_context --role <role> --shard i/N`. Collect JSON, deduplicate by file:line:title, and only then write the final findings and summary.',
             ));
-            push(t(
-                'Если вы делили diff на шарды: после сбора результатов сделай cross-cut проход по полному списку файлов и изменённым публичным контрактам (общий тип, вызывающий код, связанные файлы в разных шардах) — швов не видит ни один воркер. В `coverage` укажи оси прогона: роли, число шардов, если использовались, и что проверено на швах.',
-                'If you split the diff into shards: after collecting results, do a cross-cut pass over the full file list and the changed public contracts (shared types, callers, related files in different shards) — no worker sees those seams. Record the run axes in `coverage`: roles, shard count if any, and what the seam check covered.',
-            ));
+            if (plan.shards > 1) {
+                push(t(
+                    'В `coverage` запиши реестр линз: по строке `lens: <role> — <full|i/N> — <что сделано>` на каждую задачу плана. Без него сервис не примет выжимку при шардировании.',
+                    'Record a lens ledger in `coverage`: one `lens: <role> — <full|i/N> — <what was done>` line per plan task. Without it the service rejects the summary when the review is sharded.',
+                ));
+                push(t(
+                    'После сбора результатов сделай cross-cut проход по полному списку файлов и изменённым публичным контрактам (общий тип, вызывающий код, связанные файлы в разных шардах) — швов не видит ни один воркер. В `coverage` укажи, что проверено на швах.',
+                    'After collecting the results, do a cross-cut pass over the full file list and the changed public contracts (shared types, callers, related files in different shards) — no worker sees those seams. Record in `coverage` what the seam check covered.',
+                ));
+            }
+            if (plan.verify) {
+                push(t(
+                    'Обязательный верификатор: после сбора кандидатов запусти `revdeck_context --role verifier`, отдай JSON кандидатов и разбери вердикты `confirmed | refuted | needs-evidence` до записи итога.',
+                    'Mandatory verifier: after collecting candidates, run `revdeck_context --role verifier`, give it the candidates JSON and process `confirmed | refuted | needs-evidence` before writing the final result.',
+                ));
+            }
         }
         push('');
     }
@@ -266,6 +302,11 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         if (review.summary.title) push(`**${review.summary.title}**`);
         if (review.summary.scope) push(`${t('Область', 'Scope')}: ${review.summary.scope}`);
         if (review.summary.summary) push(review.summary.summary);
+        if (review.summary.assessment) {
+            push('');
+            push(`### ${t('Оценка решения', 'Solution assessment')}`);
+            push(review.summary.assessment);
+        }
         if (review.summary.changes.length) {
             push(`${t('Изменения', 'Changes')}:`);
             for (const item of review.summary.changes) push(`- ${item}`);
@@ -274,7 +315,7 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
             push(`${t('Фокус', 'Focus')}:`);
             for (const item of review.summary.focus) push(`- ${item}`);
         }
-        const checked = splitTestsLedger(review.summary.coverage);
+        const checked = splitCoverage(review.summary.coverage);
         if (checked.coverage.length) {
             push(`${t('Что проверено', 'Coverage')}:`);
             for (const item of checked.coverage) push(`- ${item}`);
@@ -282,6 +323,10 @@ export function renderContext(review: ReviewView, rules: RulesPayload, options: 
         if (checked.tests.length) {
             push(`${t('Тесты и сценарии', 'Tests and scenarios')}:`);
             for (const item of checked.tests) push(`- ${item}`);
+        }
+        if (checked.lens.length) {
+            push(`${t('Линзы', 'Lenses')}:`);
+            for (const item of checked.lens) push(`- ${item}`);
         }
         if (review.summary.unknowns?.length) {
             push(`${t('Что не проверено', 'Not checked')}:`);
@@ -470,6 +515,18 @@ export function contextPayload(
     const visiblePaths = new Set(files.map((file) => file.path));
     const threads = shardSet ? review.threads.filter((thread) => !thread.path || visiblePaths.has(thread.path)) : review.threads;
     const notes = shardSet ? review.notes.filter((note) => visiblePaths.has(note.file)) : review.notes;
+    const roleList: ResolvedReviewRole[] = rules.roles ?? DEFAULT_REVIEW_ROLES.map((id) => resolveReviewRole(id, rules.language)).filter((role): role is ResolvedReviewRole => Boolean(role));
+    for (const id of detectLenses(review.files).filter((id) => !roleList.some((role) => role.id === id))) {
+        const role = resolveReviewRole(id, rules.language);
+        if (role) roleList.push(role);
+    }
+    const plan = planReview({
+        roles: roleList,
+        files: review.files.length,
+        changedLines: (review.stats?.additions ?? 0) + (review.stats?.deletions ?? 0),
+        risk: review.risk?.level ?? 'medium',
+        agents: Math.max(1, rules.agents ?? 1),
+    });
     return {
         review: {
             id: review.id,
@@ -496,7 +553,8 @@ export function contextPayload(
         suggestedScenario: detectSuggestedScenario(review),
         multiAgent: {
             agents: rules.agents ?? 1,
-            roles: rules.roles ?? DEFAULT_REVIEW_ROLES.map((id) => resolveReviewRole(id, rules.language)).filter(Boolean),
+            roles: roleList,
+            plan,
         },
     };
 }

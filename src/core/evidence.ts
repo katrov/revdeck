@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CheckRun, ReviewSummary } from './types.js';
 import { tr } from './locale.js';
-import { splitTestsLedger } from './tests-ledger.js';
+import { splitCoverage } from './lens-ledger.js';
 
 /**
  * «Паспорт ревью»: переносимый артефакт о том, как ревью было проведено.
@@ -106,13 +106,20 @@ export function renderEvidenceMarkdown(payload: EvidencePayload): string {
     } else {
         if (summary.scope) lines.push(`${tr('Область', 'Scope')}: ${summary.scope}`);
         if (summary.summary) lines.push('', summary.summary);
-        const checked = splitTestsLedger(summary.coverage);
-        const notRecorded = (): string => (checked.tests.length ? '—' : tr('не записано', 'not recorded'));
+        if (summary.assessment) {
+            lines.push('', `### ${tr('Оценка решения', 'Solution assessment')}`, summary.assessment);
+        }
+        const checked = splitCoverage(summary.coverage);
+        const notRecorded = (): string => (checked.tests.length || checked.lens.length ? '—' : tr('не записано', 'not recorded'));
         lines.push('', `${tr('Покрытие', 'Coverage')}:`);
         lines.push(checked.coverage.length ? list(checked.coverage) : notRecorded());
         if (checked.tests.length) {
             lines.push('', `${tr('Тесты и сценарии', 'Tests and scenarios')}:`);
             lines.push(list(checked.tests));
+        }
+        if (checked.lens.length) {
+            lines.push('', `${tr('Линзы', 'Lenses')}:`);
+            lines.push(list(checked.lens));
         }
         lines.push('', `${tr('Не проверено', 'Not checked')}:`);
         lines.push(summary.unknowns?.length ? list(summary.unknowns) : '—');

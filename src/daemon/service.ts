@@ -10,11 +10,14 @@ import { loadConfig, readConfigFile, readConfigPrefix } from '../core/config.js'
 import { assertSafeDocument } from '../core/doc-policy.js';
 import { gitRemote, headSha, localBase, localDiff, gitAuthor, gitLog } from '../core/git.js';
 import { buildEffectiveRules, renderRules } from '../core/rules.js';
-import { DEFAULT_REVIEW_ROLES, effectiveRoleIds, resolveReviewRole, type ResolvedReviewRole } from '../core/review-roles.js';
+import { DEFAULT_REVIEW_ROLES, resolveReviewRole, type ResolvedReviewRole } from '../core/review-roles.js';
 import { diffFileSizes, diffStats, changedPaths, findNewLine, linePosition, parseUnifiedDiff, snippetAround } from '../core/diff.js';
 import { computeGroups } from '../core/groups.js';
 import { MAX_SHARDS, shardPaths } from '../core/shard.js';
 import { needsTestsLedger, splitTestsLedger } from '../core/tests-ledger.js';
+import { lensLedgerMissing } from '../core/lens-ledger.js';
+import { planReview } from '../core/review-plan.js';
+import { withDetectedLenses } from '../core/lens-detect.js';
 import { documentHash, type EvidenceDocument, type EvidencePayload } from '../core/evidence.js';
 import { codeownersFor, parseCodeowners } from '../core/codeowners.js';
 import { scanLines, type SecretFinding } from '../core/secrets.js';
@@ -169,6 +172,7 @@ function renderPublishedSummary(summary: ReviewSummary): string {
     lines.push(`## ${title || tr('Результат ревью', 'Review result')}`);
     if (summary.scope.trim()) lines.push('', `\`${summary.scope.trim()}\``);
     if (summary.summary.trim()) lines.push('', summary.summary.trim());
+    if (summary.assessment?.trim()) lines.push('', `### ${tr('Оценка решения', 'Solution assessment')}`, summary.assessment.trim());
     const section = (label: string, items: string[] | undefined): void => {
         const list = (items ?? []).map((item) => item.trim()).filter(Boolean);
         if (!list.length) return;
@@ -727,6 +731,16 @@ export class ReviewService {
         const discussed = findings.filter((finding) => decisionOf(finding) === 'discuss').length;
         const published = findings.filter((finding) => finding.status === 'published').length;
         const pending = findings.length - accepted - rejected - discussed;
+        const byLens: Record<string, { total: number; accepted: number; rejected: number }> = {};
+        for (const finding of findings) {
+            const lens = finding.lens?.trim() || 'unknown';
+            const bucket = byLens[lens] ?? { total: 0, accepted: 0, rejected: 0 };
+            bucket.total += 1;
+            const decision = decisionOf(finding);
+            if (decision === 'accept') bucket.accepted += 1;
+            if (decision === 'reject') bucket.rejected += 1;
+            byLens[lens] = bucket;
+        }
         let reviewsWithCoverage = 0;
         let reviewsWithUnknowns = 0;
         let coverageItems = 0;
@@ -786,6 +800,7 @@ export class ReviewService {
                 pending,
                 published,
                 withRule: findings.filter((finding) => Boolean(finding.rule)).length,
+                byLens,
             },
             rates: {
                 acceptance: accepted + rejected ? accepted / (accepted + rejected) : null,
@@ -1442,6 +1457,7 @@ export class ReviewService {
             title: String(value.title ?? '').slice(0, 1000),
             scope: String(value.scope ?? '').slice(0, 2000),
             summary: String(value.summary ?? '').slice(0, 20_000),
+            assessment: value.assessment === undefined ? (previous?.assessment ?? '') : String(value.assessment ?? '').slice(0, 20_000),
             changes: list(value.changes, 100),
             focus: list(value.focus, 100),
             coverage: value.coverage === undefined ? (previous?.coverage ?? []) : list(value.coverage, 200),
@@ -1458,6 +1474,7 @@ export class ReviewService {
         if (local) {
             const summary = this.normalizeSummary(input, local.review.summary);
             this.assertTestsLedger(id, summary);
+            this.assertLensLedger(id, summary);
             // Выжимка локального шота живёт в памяти вместе со снимком.
             local.review.summary = summary;
             this.emit(id);
@@ -1465,6 +1482,7 @@ export class ReviewService {
         }
         const summary = this.normalizeSummary(input, this.store.getSummary(id));
         this.assertTestsLedger(id, summary);
+        this.assertLensLedger(id, summary);
         this.store.setSummary(id, summary);
         this.event(id, actor, 'summary.saved', {
             title: summary.title,
@@ -1474,6 +1492,7 @@ export class ReviewService {
             unknowns: summary.unknowns?.length ?? 0,
             duplicates: summary.duplicates?.length ?? 0,
             ruleCandidates: summary.ruleCandidates?.length ?? 0,
+            assessment: summary.assessment?.trim().length ?? 0,
         });
         this.emit(id);
         return summary;
@@ -1492,6 +1511,50 @@ export class ReviewService {
                     '`tests: <сценарий> — covered|partial|missing — <тест file:line> — <что не покрыто>`, а если тесты не проверялись — `tests: не проверялось — <причина>`.',
                 'The diff adds or changes tests, but `coverage` has no `tests:` ledger. State which scenarios they cover: ' +
                     '`tests: <scenario> — covered|partial|missing — <test file:line> — <what is not covered>`, or `tests: not checked — <reason>` if they were not inspected.',
+            ),
+        );
+    }
+
+    /** Детерминированный план линз для ревью: используется и в контексте, и в валидации. */
+    private reviewPlanFor(id: string): ReturnType<typeof planReview> | null {
+        const config = this.configOf(id);
+        if (!config) return null;
+        const agents = config.review?.agents ?? 3;
+        if (agents <= 1) return null;
+        const diff = this.diffFor(id);
+        const roleIds = withDetectedLenses(config.review?.roles ?? DEFAULT_REVIEW_ROLES, diff);
+        const roles = roleIds
+            .map((rid) => resolveReviewRole(rid, 'en', config.review?.customRoles ?? {}))
+            .filter((role): role is ResolvedReviewRole => Boolean(role));
+        const view = this.getView(id);
+        return planReview({
+            roles,
+            files: view.stats.files,
+            changedLines: view.stats.additions + view.stats.deletions,
+            risk: view.risk.level,
+            agents,
+        });
+    }
+
+    /**
+     * Шардированное ревью обязано доказать, что каждая линза прошла каждый шард:
+     * иначе «все линзы отработали» — обещание в прозе, а не факт.
+     */
+    private assertLensLedger(id: string, summary: ReviewSummary): void {
+        const plan = this.reviewPlanFor(id);
+        if (!plan || plan.shards <= 1) return;
+        const missing = lensLedgerMissing(summary.coverage, plan.tasks);
+        if (!missing.length) return;
+        const sample = missing
+            .slice(0, 3)
+            .map((task) => `\`${task.role}@${task.shard === 0 ? 'full' : `${task.shard}/${plan.shards}`}\``)
+            .join(', ');
+        throw new Error(
+            tr(
+                `Ревью шардируется (${plan.shards} шардов), но в coverage нет реестра линз. ` +
+                    `Добавьте по строке \`lens: <role> — <full|i/N> — <что сделано>\` на каждую задачу плана; не хватает: ${sample}.`,
+                `The review is sharded (${plan.shards} shards), but \`coverage\` has no lens ledger. ` +
+                    `Add one \`lens: <role> — <full|i/N> — <what was done>\` line per plan task; missing: ${sample}.`,
             ),
         );
     }
@@ -2216,7 +2279,7 @@ export class ReviewService {
         });
         const maxBytes = config.rules.maxTotalBytes ?? 0;
         const agents = config.review?.agents ?? 3;
-        const roles = effectiveRoleIds(agents, config.review?.roles ?? DEFAULT_REVIEW_ROLES)
+        const roles = (config.review?.roles ?? DEFAULT_REVIEW_ROLES)
             .map((id) => resolveReviewRole(id, language, config.review?.customRoles ?? {}))
             .filter((role): role is ResolvedReviewRole => Boolean(role));
         return {
